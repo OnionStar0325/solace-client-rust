@@ -98,6 +98,11 @@ impl SessionTab {
         self.info.display_name()
     }
 
+    /// Profile alias this tab was opened with.
+    pub fn alias(&self) -> &str {
+        &self.info.alias
+    }
+
     fn reconnect(&mut self) {
         self.handle = SessionHandle::spawn_with(
             self.connector.clone(),

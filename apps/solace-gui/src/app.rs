@@ -10,6 +10,7 @@ use solace_engine::{create_connector, BackendKind, Connector, Notify};
 
 use crate::capture::Capture;
 use crate::dialogs::new_tab::{NewTabAction, NewTabDialog};
+use crate::dialogs::settings::{affected_tabs, SettingsAction, SettingsDialog, TabChange};
 use crate::tab::{Mode, SessionTab, Shared};
 use crate::{fonts, theme, widgets, Options, StartMode};
 
@@ -37,6 +38,15 @@ pub struct SolaceApp {
     dark: bool,
     toast: Option<Toast>,
     capture: Option<Capture>,
+    settings: SettingsDialog,
+    /// Settings save waiting for the user to confirm resetting open tabs.
+    pending_save: Option<PendingSave>,
+}
+
+struct PendingSave {
+    path: PathBuf,
+    config: AppConfig,
+    changes: Vec<(String, TabChange)>,
 }
 
 impl SolaceApp {
@@ -62,6 +72,8 @@ impl SolaceApp {
             dark,
             toast: None,
             capture: Capture::from_env(),
+            settings: SettingsDialog::default(),
+            pending_save: None,
             options,
         };
         app.reload_config();
@@ -100,7 +112,27 @@ impl SolaceApp {
                 None => app.toast(format!("Alias [{alias}] is not defined"), true),
             }
         }
+        app.debug_open();
         app
+    }
+
+    /// Visual checks with SOLACE_GUI_SCREENSHOT (no clicking available):
+    /// `SOLACE_GUI_DEBUG_OPEN=settings` opens Settings, `=confirm` also shows
+    /// the reset confirmation for the open tabs as if their host changed.
+    fn debug_open(&mut self) {
+        let Ok(what) = std::env::var("SOLACE_GUI_DEBUG_OPEN") else { return };
+        self.settings.open(self.config_path.as_deref());
+        if what == "confirm" {
+            let original = self.config.clone();
+            let mut edited = original.clone();
+            for c in &mut edited.connections {
+                c.host_name.push_str("-changed");
+            }
+            let open: Vec<String> = self.tabs.iter().map(|t| t.alias().to_string()).collect();
+            let changes = affected_tabs(&original, &edited, &open);
+            let path = self.config_path.clone().unwrap_or_default();
+            self.pending_save = Some(PendingSave { path, config: edited, changes });
+        }
     }
 
     fn toast(&mut self, text: impl Into<String>, error: bool) {
@@ -159,6 +191,83 @@ impl SolaceApp {
         }
     }
 
+    /// Popup: open tabs are reset when their connection settings change.
+    fn confirm_settings(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.pending_save else { return };
+        let mut decision = None;
+        let modal = egui::Modal::new(egui::Id::new("confirm-settings")).show(ctx, |ui| {
+            let p = theme::palette(ui);
+            ui.set_width(460.0);
+            ui.heading("Connection settings changed");
+            ui.add_space(6.0);
+            ui.label("Saving resets these open tabs:");
+            for (alias, change) in &pending.changes {
+                let what = match change {
+                    TabChange::Modified(_) => "connection is closed and reopened with the new settings",
+                    TabChange::Removed => "profile deleted: the tab is closed",
+                };
+                ui.label(RichText::new(format!("• {alias} — {what}")).color(p.warn));
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Running browse / receive flows stop, logs and collectors of these tabs are cleared.")
+                    .small()
+                    .color(p.text_dim),
+            );
+            ui.separator();
+            ui.horizontal(|ui| {
+                if widgets::primary(ui, "OK", true).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    decision = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && decision.is_none() {
+            decision = Some(false);
+        }
+        match decision {
+            Some(true) => {
+                let p = self.pending_save.take().expect("checked above");
+                self.apply_settings(p.path, p.config, p.changes);
+            }
+            Some(false) => {
+                self.pending_save = None;
+                self.toast("Settings not saved", false);
+            }
+            None => {}
+        }
+    }
+
+    /// Write the settings file, reload it and reset / close affected tabs.
+    fn apply_settings(&mut self, path: PathBuf, config: AppConfig, changes: Vec<(String, TabChange)>) {
+        if let Err(e) = config.save(&path) {
+            self.toast(format!("{e:#}"), true);
+            return;
+        }
+        self.settings.saved(&config);
+        self.options.config = Some(path.clone());
+        self.reload_config();
+        let (reset, closed) = reset_tabs(
+            &mut self.tabs,
+            &changes,
+            &mut self.next_id,
+            &self.connector,
+            &self.notify,
+            &self.config,
+        );
+        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        let mut msg = format!("Saved {}", path.display());
+        if reset > 0 {
+            msg.push_str(&format!(" · {reset} tab(s) reconnected"));
+        }
+        if closed > 0 {
+            msg.push_str(&format!(" · {closed} tab(s) closed"));
+        }
+        self.toast(msg, false);
+    }
+
     fn save_collector(&mut self, preset: CollectorConfig) {
         self.update_config_file(|cfg| match cfg.collectors.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&preset.name)) {
             Some(existing) => *existing = preset,
@@ -184,7 +293,8 @@ impl SolaceApp {
             return;
         };
         // Re-read the file so unrelated edits made outside the app are kept.
-        let mut cfg = AppConfig::load(&path).unwrap_or_else(|_| self.config.clone());
+        // Raw: keep inherited values (TimeKey, ExcludePatterns) out of the profiles.
+        let mut cfg = AppConfig::load_raw(&path).unwrap_or_else(|_| self.config.clone());
         change(&mut cfg);
         match cfg.save(&path) {
             Ok(()) => {
@@ -230,6 +340,12 @@ impl SolaceApp {
                 }
                 if ui.add_enabled(!self.tabs.is_empty(), egui::Button::new("Close tab  (Ctrl+W)")).clicked() {
                     self.close_tab(self.active);
+                    ui.close_menu();
+                }
+                ui.separator();
+                let label = if self.config_path.is_some() { "Settings…" } else { "Create settings file…" };
+                if ui.button(label).on_hover_text("Create or edit connectioninfo.json").clicked() {
+                    self.settings.open(self.config_path.as_deref());
                     ui.close_menu();
                 }
                 ui.separator();
@@ -394,6 +510,16 @@ impl eframe::App for SolaceApp {
         for preset in save {
             self.save_collector(preset);
         }
+        if let SettingsAction::Save { path, config, original } = self.settings.show(ctx) {
+            let open: Vec<String> = self.tabs.iter().map(|t| t.alias().to_string()).collect();
+            let changes = affected_tabs(&original, &config, &open);
+            if changes.is_empty() {
+                self.apply_settings(path, *config, Vec::new());
+            } else {
+                self.pending_save = Some(PendingSave { path, config: *config, changes });
+            }
+        }
+        self.confirm_settings(ctx);
         match self.new_tab.show(ctx, &self.config) {
             NewTabAction::Connect(info, mode) => self.open_tab(info, mode),
             NewTabAction::Save(info) => self.save_profile(info),
@@ -403,5 +529,127 @@ impl eframe::App for SolaceApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, DARK_KEY, &self.dark);
+    }
+}
+
+/// Apply settings changes to open tabs: a tab whose profile changed is
+/// replaced by a new one with the new settings (dropping the old tab drops its
+/// session, so flows unbind and the connection closes); a tab whose profile
+/// was deleted is closed. Returns (reset, closed).
+fn reset_tabs(
+    tabs: &mut Vec<SessionTab>,
+    changes: &[(String, TabChange)],
+    next_id: &mut u64,
+    connector: &Arc<dyn Connector>,
+    notify: &Notify,
+    config: &AppConfig,
+) -> (usize, usize) {
+    let (mut reset, mut closed) = (0, 0);
+    for (alias, change) in changes {
+        match change {
+            TabChange::Modified(info) => {
+                for tab in tabs.iter_mut().filter(|t| t.alias() == alias) {
+                    let mode = tab.mode;
+                    *tab = SessionTab::new(*next_id, (**info).clone(), mode, connector.clone(), notify.clone(), config);
+                    *next_id += 1;
+                    reset += 1;
+                }
+            }
+            TabChange::Removed => {
+                let before = tabs.len();
+                tabs.retain(|t| t.alias() != alias);
+                closed += before - tabs.len();
+            }
+        }
+    }
+    (reset, closed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dialogs::settings::affected_tabs;
+    use solace_engine::spool::SpoolConfig;
+
+    fn conn(alias: &str, host: &str) -> ConnectionInfo {
+        ConnectionInfo {
+            alias: alias.into(),
+            host_name: host.into(),
+            vpn_name: "default".into(),
+            user_name: "u".into(),
+            queue_name: "DEV/QUEUE".into(),
+            ..Default::default()
+        }
+    }
+
+    /// Settings change with open tabs: the changed tab reconnects with the
+    /// new settings, the deleted one closes, the untouched one keeps running.
+    /// The old browse session of the changed tab really goes away: its spool
+    /// directory is deleted once the session is dropped.
+    #[test]
+    fn settings_change_resets_and_closes_tabs() {
+        let base = std::env::temp_dir().join(format!("gui-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut config = AppConfig {
+            connections: vec![conn("A", "mock-a"), conn("B", "mock-b"), conn("C", "mock-c")],
+            spool_enabled: true,
+            spool_dir: Some(base.display().to_string()),
+            ..Default::default()
+        };
+        config.normalize();
+        let connector: Arc<dyn Connector> = Arc::new(solace_engine::backend::MockConnector::isolated());
+        let notify: Notify = Arc::new(|| {});
+        let mut next_id = 1;
+        let mut tabs: Vec<SessionTab> = config
+            .connections
+            .iter()
+            .map(|c| {
+                next_id += 1;
+                SessionTab::new(next_id, c.clone(), Mode::Browse, connector.clone(), notify.clone(), &config)
+            })
+            .collect();
+        assert_eq!(SpoolConfig::from_app(&config).base_dir, base);
+
+        // Let tab A connect and start browsing (auto-start in Browse mode) -> spool dir exists.
+        let session_dir = base.join("session");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::fs::read_dir(&session_dir).map(|d| d.count()).unwrap_or(0) < 3 && std::time::Instant::now() < deadline {
+            for t in &mut tabs {
+                t.pump();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_dir(&session_dir).unwrap().count(), 3, "three browsing tabs, three spools");
+
+        let mut edited = config.clone();
+        edited.connections[0].host_name = "mock-a2".into();
+        edited.connections.remove(1);
+        let open: Vec<String> = tabs.iter().map(|t| t.alias().to_string()).collect();
+        let changes = affected_tabs(&config, &edited, &open);
+        assert_eq!(changes.len(), 2);
+
+        let (reset, closed) = reset_tabs(&mut tabs, &changes, &mut next_id, &connector, &notify, &edited.normalized());
+        assert_eq!((reset, closed), (1, 1));
+        assert_eq!(tabs.iter().map(|t| t.alias()).collect::<Vec<_>>(), vec!["A", "C"]);
+
+        // Old sessions of A and B are gone (their spools deleted); A's new
+        // session and C keep one spool each once A browses again.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut runs = Vec::new();
+        while std::time::Instant::now() < deadline {
+            for t in &mut tabs {
+                t.pump();
+            }
+            runs = std::fs::read_dir(&session_dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            if runs.len() == 2 && runs.iter().any(|r| r.starts_with("A-")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        runs.sort();
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert!(runs.iter().any(|r| r.starts_with("A-")) && runs.iter().any(|r| r.starts_with("C-")), "{runs:?}");
+        drop(tabs);
+        let _ = std::fs::remove_dir_all(base);
     }
 }

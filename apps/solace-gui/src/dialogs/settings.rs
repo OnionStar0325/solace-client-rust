@@ -1,0 +1,525 @@
+//! File > Settings: create or edit connectioninfo.json (connections,
+//! general options, collector presets).
+//!
+//! The editor works on the file as written (`AppConfig::load_raw`), so
+//! saving does not copy inherited values (TimeKeyVariable, ExcludePatterns)
+//! into every profile.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, RichText};
+use solace_core::{paths, AppConfig, CollectorConfig, ConnectionInfo, ExcludeFilter};
+use solace_engine::collect::{compile_patterns, CollectFormat};
+
+use crate::{theme, widgets};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Connections,
+    General,
+    Collectors,
+}
+
+pub enum SettingsAction {
+    None,
+    /// Write `config` to `path`. `original` is the file content the edit
+    /// started from (to find which open connections changed).
+    Save { path: PathBuf, config: Box<AppConfig>, original: Box<AppConfig> },
+}
+
+/// How an open tab's profile is affected by a settings change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabChange {
+    /// Connection details changed: the tab must reconnect with them.
+    Modified(Box<ConnectionInfo>),
+    /// The profile was deleted (or renamed): the tab is closed.
+    Removed,
+}
+
+/// Open tabs (by alias) whose profile differs between `original` and
+/// `edited`. Both are compared after normalization, so a change of an
+/// inherited global value (e.g. ExcludePatterns) counts too. Tabs opened
+/// with ad-hoc settings (alias not in `original`) are not affected.
+pub fn affected_tabs(original: &AppConfig, edited: &AppConfig, open_aliases: &[String]) -> Vec<(String, TabChange)> {
+    let before = original.normalized();
+    let after = edited.normalized();
+    let mut out = Vec::new();
+    for alias in open_aliases {
+        let Some(old) = before.connections.iter().find(|c| &c.alias == alias) else { continue };
+        match after.connections.iter().find(|c| &c.alias == alias) {
+            None => out.push((alias.clone(), TabChange::Removed)),
+            Some(new) if new != old => out.push((alias.clone(), TabChange::Modified(Box::new(new.clone())))),
+            Some(_) => {}
+        }
+    }
+    out
+}
+
+/// Problems that block saving.
+pub fn validate(cfg: &AppConfig) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (i, c) in cfg.connections.iter().enumerate() {
+        let label = if c.alias.trim().is_empty() { format!("connection #{}", i + 1) } else { c.alias.clone() };
+        if c.alias.trim().is_empty() {
+            errors.push(format!("{label}: alias is empty"));
+        } else if cfg.connections.iter().filter(|o| o.alias.trim() == c.alias.trim()).count() > 1 {
+            errors.push(format!("{label}: alias is used more than once"));
+        }
+        if c.host_name.trim().is_empty() {
+            errors.push(format!("{label}: host is empty"));
+        }
+        if let Err(e) = ExcludeFilter::new(&non_empty(c.exclude_patterns())) {
+            errors.push(format!("{label}: {e:#}"));
+        }
+    }
+    if let Err(e) = ExcludeFilter::new(&non_empty(&cfg.exclude_patterns)) {
+        errors.push(format!("global exclude patterns: {e:#}"));
+    }
+    for (i, c) in cfg.collectors.iter().enumerate() {
+        let label = if c.name.trim().is_empty() { format!("collector #{}", i + 1) } else { format!("collector {}", c.name) };
+        if c.name.trim().is_empty() {
+            errors.push(format!("{label}: name is empty"));
+        } else if cfg.collectors.iter().filter(|o| o.name.trim().eq_ignore_ascii_case(c.name.trim())).count() > 1 {
+            errors.push(format!("{label}: name is used more than once"));
+        }
+        if let Err(e) = compile_patterns(&c.patterns) {
+            errors.push(format!("{label}: {e:#}"));
+        }
+        if c.output.trim().is_empty() {
+            errors.push(format!("{label}: output is empty"));
+        }
+        if let Err(e) = CollectFormat::resolve(c) {
+            errors.push(format!("{label}: {e:#}"));
+        }
+    }
+    errors
+}
+
+fn non_empty(v: &[String]) -> Vec<String> {
+    v.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string).collect()
+}
+
+/// Trim list fields edited as multi-line text before saving.
+fn cleaned(mut cfg: AppConfig) -> AppConfig {
+    cfg.exclude_patterns = non_empty(&cfg.exclude_patterns);
+    for c in &mut cfg.connections {
+        c.alias = c.alias.trim().to_string();
+        c.exclude_patterns = c.exclude_patterns.take().map(|v| non_empty(&v)).filter(|v| !v.is_empty());
+        c.time_key_variable = c.time_key_variable.take().filter(|v| !v.trim().is_empty());
+    }
+    for c in &mut cfg.collectors {
+        c.name = c.name.trim().to_string();
+        c.patterns = non_empty(&c.patterns);
+        c.table = c.table.take().filter(|t| !t.trim().is_empty());
+        c.format = c.format.take().filter(|f| !f.trim().is_empty());
+    }
+    cfg.time_key_variable = cfg.time_key_variable.take().filter(|v| !v.trim().is_empty());
+    cfg.solclient_library = cfg.solclient_library.take().filter(|v| !v.trim().is_empty());
+    cfg.spool_dir = cfg.spool_dir.take().filter(|v| !v.trim().is_empty());
+    cfg
+}
+
+pub struct SettingsDialog {
+    pub open: bool,
+    path: String,
+    exists: bool,
+    load_error: Option<String>,
+    original: AppConfig,
+    draft: AppConfig,
+    section: Section,
+    conn: usize,
+    collector: usize,
+    show_password: bool,
+}
+
+impl Default for SettingsDialog {
+    fn default() -> Self {
+        Self {
+            open: false,
+            path: String::new(),
+            exists: false,
+            load_error: None,
+            original: AppConfig::default(),
+            draft: AppConfig::default(),
+            section: Section::Connections,
+            conn: 0,
+            collector: 0,
+            show_password: false,
+        }
+    }
+}
+
+impl SettingsDialog {
+    /// Open on `path` (the active configuration) or, without one, on a new
+    /// file in the per-user config directory.
+    pub fn open(&mut self, path: Option<&Path>) {
+        let path = path
+            .map(Path::to_path_buf)
+            .or_else(|| paths::user_config_dir().map(|d| d.join(paths::CONNECTION_FILE)))
+            .unwrap_or_else(|| PathBuf::from(paths::CONNECTION_FILE));
+        self.path = path.display().to_string();
+        self.reload();
+        self.open = true;
+    }
+
+    fn reload(&mut self) {
+        let path = PathBuf::from(&self.path);
+        self.exists = path.is_file();
+        self.load_error = None;
+        self.original = if self.exists {
+            match AppConfig::load_raw(&path) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.load_error = Some(format!("{e:#}"));
+                    AppConfig::default()
+                }
+            }
+        } else {
+            AppConfig::default()
+        };
+        self.draft = self.original.clone();
+        self.conn = 0;
+        self.collector = 0;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> SettingsAction {
+        if !self.open {
+            return SettingsAction::None;
+        }
+        let mut action = SettingsAction::None;
+        let mut open = self.open;
+        egui::Window::new("Settings")
+            .id(egui::Id::new("settings-dialog"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([760.0, 560.0])
+            .show(ctx, |ui| {
+                let p = theme::palette(ui);
+                ui.horizontal(|ui| {
+                    widgets::caption(ui, "File");
+                    ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(520.0));
+                    if ui.button("Load").on_hover_text("Read this file (discards unsaved edits)").clicked() {
+                        self.reload();
+                    }
+                });
+                if let Some(e) = &self.load_error {
+                    ui.label(RichText::new(e).small().color(p.err));
+                } else if !self.exists {
+                    ui.label(RichText::new("The file does not exist yet; Save creates it.").small().color(p.warn));
+                }
+                ui.add_space(4.0);
+                widgets::segmented(
+                    ui,
+                    &mut self.section,
+                    &[(Section::Connections, "Connections"), (Section::General, "General"), (Section::Collectors, "Collectors")],
+                );
+                ui.separator();
+                egui::ScrollArea::vertical().max_height(ui.available_height() - 90.0).auto_shrink([false, false]).show(ui, |ui| {
+                    match self.section {
+                        Section::Connections => self.connections_ui(ui),
+                        Section::General => self.general_ui(ui),
+                        Section::Collectors => self.collectors_ui(ui),
+                    }
+                });
+                ui.separator();
+                let errors = validate(&cleaned(self.draft.clone()));
+                for e in errors.iter().take(4) {
+                    ui.label(RichText::new(e).small().color(p.warn));
+                }
+                if errors.len() > 4 {
+                    ui.label(RichText::new(format!("… {} more", errors.len() - 4)).small().color(p.warn));
+                }
+                let dirty = self.draft != self.original || !self.exists;
+                ui.horizontal(|ui| {
+                    if widgets::primary(ui, if self.exists { "Save" } else { "Create" }, errors.is_empty() && dirty).clicked() {
+                        action = SettingsAction::Save {
+                            path: PathBuf::from(self.path.trim()),
+                            config: Box::new(cleaned(self.draft.clone())),
+                            original: Box::new(self.original.clone()),
+                        };
+                    }
+                    if widgets::button(ui, "Revert", self.draft != self.original).clicked() {
+                        self.draft = self.original.clone();
+                    }
+                    ui.label(
+                        RichText::new("General and spool options apply to tabs opened after saving.").small().color(p.text_dim),
+                    );
+                });
+            });
+        self.open = open;
+        action
+    }
+
+    /// The save went through: the edited content is now the file content.
+    pub fn saved(&mut self, config: &AppConfig) {
+        self.original = config.clone();
+        self.draft = config.clone();
+        self.exists = true;
+    }
+
+    fn connections_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(180.0);
+                for (i, c) in self.draft.connections.iter().enumerate() {
+                    let label = if c.alias.is_empty() { format!("(unnamed #{})", i + 1) } else { c.alias.clone() };
+                    if ui.selectable_label(i == self.conn, label).clicked() {
+                        self.conn = i;
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Add").clicked() {
+                        self.draft.connections.push(ConnectionInfo {
+                            alias: unique_name("New", self.draft.connections.iter().map(|c| c.alias.as_str())),
+                            vpn_name: "default".into(),
+                            ..Default::default()
+                        });
+                        self.conn = self.draft.connections.len() - 1;
+                    }
+                    if ui.add_enabled(self.conn < self.draft.connections.len(), egui::Button::new("Copy")).clicked() {
+                        let mut c = self.draft.connections[self.conn].clone();
+                        c.alias = unique_name(&c.alias, self.draft.connections.iter().map(|c| c.alias.as_str()));
+                        self.draft.connections.push(c);
+                        self.conn = self.draft.connections.len() - 1;
+                    }
+                    if ui.add_enabled(self.conn < self.draft.connections.len(), egui::Button::new("Delete")).clicked() {
+                        self.draft.connections.remove(self.conn);
+                        self.conn = self.conn.saturating_sub(1);
+                    }
+                });
+            });
+            ui.separator();
+            let show_password = &mut self.show_password;
+            let Some(c) = self.draft.connections.get_mut(self.conn) else {
+                ui.label("No connection. Add one.");
+                return;
+            };
+            egui::Grid::new("settings-conn").num_columns(2).spacing([theme::GAP, theme::ROW_PAD]).show(ui, |ui| {
+                text_row(ui, "Alias", &mut c.alias, "tab title / CLI -a");
+                text_row(ui, "Host", &mut c.host_name, "tcp://host:55555");
+                text_row(ui, "VPN", &mut c.vpn_name, "default");
+                text_row(ui, "User", &mut c.user_name, "");
+                widgets::caption(ui, "Password");
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut c.password).password(!*show_password).desired_width(300.0));
+                        ui.checkbox(show_password, "show");
+                    });
+                    ui.label(
+                        RichText::new("Stored in plain text in this file.").small().color(theme::palette(ui).text_dim),
+                    );
+                });
+                ui.end_row();
+                text_row(ui, "Queue", &mut c.queue_name, "default send / browse queue");
+                text_row(ui, "Reply queue", &mut c.reply_queue_name, "");
+                text_row(ui, "SEMP host", &mut c.semp_host_name, "http://host:8080");
+                opt_text_row(ui, "Time key", &mut c.time_key_variable, "inherits General when empty");
+                widgets::caption(ui, "Exclude");
+                let mut list = c.exclude_patterns.clone().unwrap_or_default();
+                if lines_edit(ui, &mut list, "regex per line; inherits General when empty") {
+                    c.exclude_patterns = Some(list);
+                }
+                ui.end_row();
+            });
+        });
+    }
+
+    fn general_ui(&mut self, ui: &mut egui::Ui) {
+        let d = &mut self.draft;
+        egui::Grid::new("settings-general").num_columns(2).spacing([theme::GAP, theme::ROW_PAD]).show(ui, |ui| {
+            opt_text_row(ui, "Time key variable", &mut d.time_key_variable, "e.g. TimeKey for ${TimeKey}");
+            widgets::caption(ui, "Exclude patterns");
+            lines_edit(ui, &mut d.exclude_patterns, "regex per line (browse drops matching messages)");
+            ui.end_row();
+            num_row(ui, "Max records", &mut d.max_records, 100..=10_000_000);
+            num_row(ui, "Reply timeout (ms)", &mut d.reply_timeout_ms, 100..=600_000);
+            num_row(ui, "Request timeout (ms)", &mut d.request_timeout_ms, 100..=600_000);
+            opt_text_row(ui, "solClient library", &mut d.solclient_library, "path of libsolclient (.dll/.so/.dylib)");
+            widgets::caption(ui, "Browse spool");
+            ui.checkbox(&mut d.spool_enabled, "write browsed messages to a spool file");
+            ui.end_row();
+            opt_text_row(ui, "Spool dir", &mut d.spool_dir, "default: per-user data dir");
+            num_row(ui, "Spool max (MB)", &mut d.spool_max_mb, 1..=1_000_000);
+            num_row(ui, "Spool segment (MB)", &mut d.spool_segment_mb, 1..=4_096);
+            num_row(ui, "Hot window (MB)", &mut d.hot_max_mb, 1..=65_536);
+        });
+    }
+
+    fn collectors_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(180.0);
+                for (i, c) in self.draft.collectors.iter().enumerate() {
+                    let label = if c.name.is_empty() { format!("(unnamed #{})", i + 1) } else { c.name.clone() };
+                    if ui.selectable_label(i == self.collector, label).clicked() {
+                        self.collector = i;
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Add").clicked() {
+                        self.draft.collectors.push(CollectorConfig {
+                            name: unique_name("collector", self.draft.collectors.iter().map(|c| c.name.as_str())),
+                            ..Default::default()
+                        });
+                        self.collector = self.draft.collectors.len() - 1;
+                    }
+                    if ui.add_enabled(self.collector < self.draft.collectors.len(), egui::Button::new("Delete")).clicked() {
+                        self.draft.collectors.remove(self.collector);
+                        self.collector = self.collector.saturating_sub(1);
+                    }
+                });
+            });
+            ui.separator();
+            let Some(c) = self.draft.collectors.get_mut(self.collector) else {
+                ui.label("No collector preset. Add one.");
+                return;
+            };
+            egui::Grid::new("settings-collector").num_columns(2).spacing([theme::GAP, theme::ROW_PAD]).show(ui, |ui| {
+                text_row(ui, "Name", &mut c.name, "");
+                widgets::caption(ui, "Patterns");
+                lines_edit(ui, &mut c.patterns, "regex per line; any match stores the message");
+                ui.end_row();
+                text_row(ui, "Output", &mut c.output, ".jsonl or .db / .sqlite (appended)");
+                opt_text_row(ui, "Format", &mut c.format, "empty = by extension; jsonl | sqlite");
+                opt_text_row(ui, "Table", &mut c.table, "SQLite table, default messages");
+            });
+        });
+    }
+}
+
+fn text_row(ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str) {
+    widgets::caption(ui, label);
+    ui.add(egui::TextEdit::singleline(v).desired_width(360.0).hint_text(hint));
+    ui.end_row();
+}
+
+fn opt_text_row(ui: &mut egui::Ui, label: &str, v: &mut Option<String>, hint: &str) {
+    widgets::caption(ui, label);
+    let mut text = v.clone().unwrap_or_default();
+    if ui.add(egui::TextEdit::singleline(&mut text).desired_width(360.0).hint_text(hint)).changed() {
+        *v = (!text.is_empty()).then_some(text);
+    }
+    ui.end_row();
+}
+
+fn num_row<T: egui::emath::Numeric>(ui: &mut egui::Ui, label: &str, v: &mut T, range: std::ops::RangeInclusive<T>) {
+    widgets::caption(ui, label);
+    ui.add(egui::DragValue::new(v).range(range));
+    ui.end_row();
+}
+
+/// Edit a list as one item per line. Empty lines are kept while editing and
+/// dropped on save. Returns `true` when changed.
+fn lines_edit(ui: &mut egui::Ui, list: &mut Vec<String>, hint: &str) -> bool {
+    let mut text = list.join("\n");
+    let changed = ui
+        .add(egui::TextEdit::multiline(&mut text).code_editor().desired_rows(3).desired_width(360.0).hint_text(hint))
+        .changed();
+    if changed {
+        *list = text.split('\n').map(str::to_string).collect();
+    }
+    changed
+}
+
+fn unique_name<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
+    if !taken.clone().any(|t| t == base) {
+        return base.to_string();
+    }
+    (2..).map(|i| format!("{base}-{i}")).find(|n| !taken.clone().any(|t| t == n)).expect("infinite range")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn(alias: &str, host: &str) -> ConnectionInfo {
+        ConnectionInfo { alias: alias.into(), host_name: host.into(), vpn_name: "v".into(), user_name: "u".into(), ..Default::default() }
+    }
+
+    fn cfg(conns: Vec<ConnectionInfo>) -> AppConfig {
+        AppConfig { connections: conns, ..Default::default() }
+    }
+
+    #[test]
+    fn detects_modified_and_removed_open_tabs() {
+        let before = cfg(vec![conn("A", "h1"), conn("B", "h2"), conn("C", "h3")]);
+        let mut after = before.clone();
+        after.connections[0].host_name = "h1-new".into(); // A modified
+        after.connections.remove(1); // B removed
+        after.connections.push(conn("D", "h4")); // new, not open
+        let open = vec!["A".to_string(), "B".to_string(), "C".to_string(), "adhoc".to_string()];
+        let got = affected_tabs(&before, &after, &open);
+        assert_eq!(got.len(), 2);
+        assert!(matches!(&got[0], (a, TabChange::Modified(c)) if a == "A" && c.host_name == "h1-new"));
+        assert_eq!(got[1], ("B".to_string(), TabChange::Removed));
+    }
+
+    #[test]
+    fn inherited_global_change_affects_tabs() {
+        let before = cfg(vec![conn("A", "h1")]);
+        let mut after = before.clone();
+        after.exclude_patterns = vec!["SKIP".into()];
+        let got = affected_tabs(&before, &after, &["A".to_string()]);
+        assert!(matches!(&got[0].1, TabChange::Modified(c) if c.exclude_patterns() == ["SKIP"]));
+        // Non-connection changes do not reset anything.
+        let mut other = before.clone();
+        other.max_records = 123;
+        other.collectors.push(CollectorConfig { name: "x".into(), ..Default::default() });
+        assert!(affected_tabs(&before, &other, &["A".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn validation_reports_problems() {
+        let mut c = cfg(vec![conn("A", "h"), conn("A", ""), conn("", "h")]);
+        c.connections[0].exclude_patterns = Some(vec!["(".into()]);
+        c.collectors.push(CollectorConfig { name: "k".into(), patterns: vec![], output: "".into(), ..Default::default() });
+        let errors = validate(&c).join("\n");
+        for needle in ["used more than once", "host is empty", "alias is empty", "unclosed group", "at least one pattern", "output is empty"] {
+            assert!(errors.contains(needle), "missing `{needle}` in:\n{errors}");
+        }
+        assert!(validate(&cfg(vec![conn("A", "h")])).is_empty());
+    }
+
+    #[test]
+    fn cleaning_drops_blank_lines() {
+        let mut c = cfg(vec![conn("A", "h")]);
+        c.exclude_patterns = vec!["x".into(), "".into(), "  ".into()];
+        c.connections[0].exclude_patterns = Some(vec!["".into()]);
+        let c = cleaned(c);
+        assert_eq!(c.exclude_patterns, vec!["x"]);
+        assert_eq!(c.connections[0].exclude_patterns, None);
+        assert_eq!(unique_name("New", ["New", "New-2"].into_iter()), "New-3");
+    }
+
+    /// Every section and the empty / file-backed states render without panicking.
+    #[test]
+    fn renders_all_sections_headless() {
+        let dir = std::env::temp_dir().join(format!("settings-render-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("connectioninfo.json");
+        let mut c = cfg(vec![conn("A", "h")]);
+        c.collectors.push(CollectorConfig { name: "k".into(), patterns: vec!["x".into()], output: "o.db".into(), ..Default::default() });
+        c.save(&file).unwrap();
+
+        let ctx = egui::Context::default();
+        let mut d = SettingsDialog::default();
+        d.open(Some(&file));
+        assert!(d.exists && d.draft.connections.len() == 1);
+        for section in [Section::Connections, Section::General, Section::Collectors] {
+            d.section = section;
+            for _ in 0..2 {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    assert!(matches!(d.show(ctx), SettingsAction::None));
+                });
+            }
+        }
+        // Missing file: opens empty, Save becomes Create.
+        d.path = dir.join("new.json").display().to_string();
+        d.reload();
+        assert!(!d.exists && d.draft.connections.is_empty());
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let _ = d.show(ctx);
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

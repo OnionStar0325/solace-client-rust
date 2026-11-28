@@ -145,6 +145,15 @@ impl Default for AppConfig {
 impl AppConfig {
     /// Parse from JSON text, accepting both the list and the legacy single-profile form.
     pub fn from_json(text: &str) -> Result<Self> {
+        let mut cfg = Self::from_json_raw(text)?;
+        cfg.normalize();
+        Ok(cfg)
+    }
+
+    /// Parse without [`AppConfig::normalize`]: what the file literally says
+    /// (used by the settings editor so saving does not copy inherited values
+    /// into every profile).
+    pub fn from_json_raw(text: &str) -> Result<Self> {
         // Strip a UTF-8 BOM: files written by Visual Studio often start with one.
         let text = text.trim_start_matches('\u{feff}');
         let value: serde_json::Value = serde_json::from_str(text).context("invalid JSON")?;
@@ -156,14 +165,30 @@ impl AppConfig {
             cfg.connections = vec![single];
             cfg
         };
-        cfg.normalize();
+        if cfg.max_records == 0 {
+            cfg.max_records = DEFAULT_MAX_RECORDS;
+        }
         Ok(cfg)
+    }
+
+    /// Normalized copy (see [`AppConfig::normalize`]).
+    pub fn normalized(&self) -> Self {
+        let mut c = self.clone();
+        c.normalize();
+        c
     }
 
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;
         Self::from_json(&text).with_context(|| format!("cannot parse {}", path.display()))
+    }
+
+    /// Like [`AppConfig::load`] without normalizing.
+    pub fn load_raw(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        Self::from_json_raw(&text).with_context(|| format!("cannot parse {}", path.display()))
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -263,6 +288,16 @@ mod tests {
         let cfg = AppConfig::from_json(text).unwrap();
         assert_eq!(cfg.connections.len(), 1);
         assert_eq!(cfg.connections[0].time_key_variable.as_deref(), Some("TK"));
+    }
+
+    #[test]
+    fn raw_load_keeps_inheritance_out_of_profiles() {
+        let raw = AppConfig::from_json_raw(LIST).unwrap();
+        assert_eq!(raw.connections[1].alias, "", "raw keeps the empty alias");
+        assert!(raw.connections[1].time_key_variable.is_none());
+        let json = serde_json::to_string(&raw).unwrap();
+        assert!(!json.contains("Noname"), "saving raw does not write derived values");
+        assert_eq!(raw.normalized(), AppConfig::from_json(LIST).unwrap());
     }
 
     #[test]

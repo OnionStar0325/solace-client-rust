@@ -115,6 +115,12 @@ solace-client --mock                # 브로커 없이 체험
 ```
 
 - **탭 = 접속 세션.** 탭마다 독립된 세션/스레드/solClient 컨텍스트를 가집니다.
+- **File > Settings…** (설정 파일이 없으면 *Create settings file…*): `connectioninfo.json` 을 만들거나 편집합니다.
+  - Connections(추가/복사/삭제, 접속 정보, 프로필별 Time key·Exclude), General(전역 TimeKey·Exclude, 타임아웃, solClient 경로, 스풀), Collectors(수집 프리셋).
+  - 파일에 적힌 그대로 편집·저장합니다(전역 값을 각 프로필에 복사하지 않음). 저장 전 검증(별칭 중복/빈 값, 정규식, 수집 출력·형식).
+  - 열려 있는 탭의 접속 정보가 바뀌면 저장 전에 확인 팝업이 뜹니다. **OK** 를 누르면 해당 탭의 연결(브라우즈·수신 flow, 세션)을
+    정리하고 새 설정으로 다시 연결합니다(로그·수집 설정 초기화). 삭제된 프로필의 탭은 닫힙니다. **Cancel** 이면 저장하지 않습니다.
+  - 전역 Exclude 처럼 상속되는 값이 바뀌어도 해당 탭은 재연결 대상입니다. General·스풀 옵션은 이후 여는 탭부터 적용됩니다.
 - **Send / Receive 모드**: Queue/Topic, Publish/Request, Persistent, 인코딩(SDT stream = 원본 호환 / Binary),
   Listen reply(응답 대상 Queue/Topic), Receive(Queue 소비 또는 Topic 구독),
   편집기(Format JSON, Remove escapes, 별칭 확장, 히스토리 Alt+↑/↓, Ctrl+Enter 전송).
