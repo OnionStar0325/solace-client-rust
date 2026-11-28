@@ -12,7 +12,7 @@ use std::sync::Arc;
 use eframe::egui::{self, RichText};
 use solace_core::{AppConfig, ConnectionInfo};
 use solace_engine::spool::SpoolFiles;
-use solace_engine::{FlowKind, FlowState, Record, SessionHandle};
+use solace_engine::{DestKind, FlowKind, FlowSource, FlowState, Record, SessionHandle};
 
 use super::exchange::flow_label;
 use super::ViewAction;
@@ -21,7 +21,10 @@ use crate::message_log::{LogStore, MessageLog};
 use crate::{theme, widgets};
 
 pub struct BrowseView {
+    /// Queue (browse, non-destructive) or topic subscriptions (live monitor).
+    source_kind: DestKind,
     queue: String,
+    topics: String,
     active_queue: String,
     state: FlowState,
     exclude_count: usize,
@@ -33,7 +36,9 @@ pub struct BrowseView {
 impl BrowseView {
     pub fn new(id: egui::Id, info: &ConnectionInfo, config: &AppConfig) -> Self {
         Self {
+            source_kind: DestKind::Queue,
             queue: info.queue_name.clone(),
+            topics: String::new(),
             active_queue: String::new(),
             state: FlowState::Idle,
             exclude_count: info.exclude_patterns().len(),
@@ -54,13 +59,28 @@ impl BrowseView {
 
     /// Start browsing the current queue (used when a tab opens in Browse mode).
     pub fn auto_start(&mut self, handle: &SessionHandle) {
-        if self.state == FlowState::Idle && !self.queue.trim().is_empty() {
-            handle.start_flow(FlowKind::Browse, self.queue.trim());
+        let source = self.source();
+        if self.state == FlowState::Idle && !source.is_empty() {
+            handle.start_source(FlowKind::Browse, source);
         }
     }
 
+    /// Switch the source to topic subscriptions (comma separated list).
+    pub fn set_topics(&mut self, topics: &str) {
+        self.source_kind = DestKind::Topic;
+        self.topics = topics.to_string();
+    }
+
     pub fn set_queue(&mut self, queue: String) {
+        self.source_kind = DestKind::Queue;
         self.queue = queue;
+    }
+
+    fn source(&self) -> FlowSource {
+        match self.source_kind {
+            DestKind::Queue => FlowSource::Queue(self.queue.trim().to_string()),
+            DestKind::Topic => FlowSource::topics_from(&self.topics),
+        }
     }
 
     pub fn on_flow(&mut self, state: FlowState, queue: String) {
@@ -77,17 +97,41 @@ impl BrowseView {
         let busy = matches!(self.state, FlowState::Running | FlowState::Starting | FlowState::Paused);
 
         widgets::toolbar(ui, |ui| {
-            widgets::caption(ui, "Queue");
-            ui.add_enabled(
-                !busy,
-                egui::TextEdit::singleline(&mut self.queue).desired_width(theme::FIELD_W).hint_text("queue to browse"),
-            );
-            if ui.add_enabled(!busy, egui::Button::new("…")).on_hover_text("Pick a queue (SEMP)").clicked() {
-                action = ViewAction::PickQueue(QueueTarget::BrowseQueue);
+            ui.add_enabled_ui(!busy, |ui| {
+                widgets::segmented(ui, &mut self.source_kind, &[(DestKind::Queue, "Queue"), (DestKind::Topic, "Topic")]);
+            });
+            match self.source_kind {
+                DestKind::Queue => {
+                    ui.add_enabled(
+                        !busy,
+                        egui::TextEdit::singleline(&mut self.queue).desired_width(theme::FIELD_W).hint_text("queue to browse"),
+                    );
+                    if ui.add_enabled(!busy, egui::Button::new("…")).on_hover_text("Pick a queue (SEMP)").clicked() {
+                        action = ViewAction::PickQueue(QueueTarget::BrowseQueue);
+                    }
+                }
+                DestKind::Topic => {
+                    ui.add_enabled(
+                        !busy,
+                        egui::TextEdit::singleline(&mut self.topics)
+                            .desired_width(theme::FIELD_W + 60.0)
+                            .hint_text("topics to monitor, e.g. orders/>, alerts/*"),
+                    )
+                    .on_hover_text(
+                        "Live topic monitor (direct subscription, comma separated, wildcards * and >). \
+                         Only messages published while subscribed are shown.",
+                    );
+                }
             }
             match self.state {
                 FlowState::Running => {
-                    if ui.button("Pause").clicked() {
+                    let pause = ui.button("Pause");
+                    let pause = if self.source_kind == DestKind::Topic {
+                        pause.on_hover_text("Unsubscribes: messages published while paused are not received")
+                    } else {
+                        pause
+                    };
+                    if pause.clicked() {
                         handle.pause_flow(FlowKind::Browse);
                     }
                 }
@@ -100,9 +144,11 @@ impl BrowseView {
                     ui.spinner();
                 }
                 FlowState::Idle | FlowState::Failed(_) => {
-                    if widgets::primary(ui, "Browse", connected && !self.queue.trim().is_empty()).clicked() {
+                    let source = self.source();
+                    let label = if self.source_kind == DestKind::Queue { "Browse" } else { "Subscribe" };
+                    if widgets::primary(ui, label, connected && !source.is_empty()).clicked() {
                         self.log.clear();
-                        handle.start_flow(FlowKind::Browse, self.queue.trim());
+                        handle.start_source(FlowKind::Browse, source);
                     }
                 }
             }

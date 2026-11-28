@@ -23,6 +23,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             }
             flow::run(&env, a.flow, solace_engine::FlowKind::Consume)
         }
+        Command::Receive(a) => flow::receive(&env, a),
         Command::Queues(a) => queues::run(&env, a),
         Command::Profiles(a) => profiles::run(&env, a),
     }

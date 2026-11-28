@@ -271,3 +271,72 @@ fn browse_unknown_queue_fails() {
     let ev = collect(&h, Duration::from_secs(10), |e| matches!(e, SessionEvent::Flow { state: FlowState::Failed(_), .. }));
     assert!(ev.iter().any(|e| matches!(e, SessionEvent::Flow { state: FlowState::Failed(_), .. })), "{ev:?}");
 }
+
+/// Topic subscription with wildcards, unsubscribe on drop, and reply-to a
+/// topic (needs the replier on `SOLACE_IT_REQUEST_TOPIC` for the last part).
+#[test]
+fn topic_subscribe_and_reply_topic() {
+    let Some(info) = info() else {
+        return;
+    };
+    let conn = create_connector(BackendKind::Solclient, None).connect(&info, Arc::new(|_| {})).unwrap();
+    let run = uuid_like();
+    let base = format!("it/sub/{run}");
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let sub = conn
+        .subscribe(&format!("{base}/>"), Arc::new(move |m: InboundMessage| tx.send(m).unwrap()))
+        .unwrap();
+    let send = |topic: String, payload: &str| {
+        conn.send(&SendSpec {
+            destination: Destination::topic(topic),
+            payload: payload.into(),
+            encoding: PayloadEncoding::SdtStream,
+            persistent: false,
+            reply: None,
+        })
+        .unwrap()
+    };
+    send(format!("{base}/a"), "one");
+    send(format!("{base}/b/c"), "두번째");
+    send(format!("it/other/{run}"), "not mine");
+    let mut got = Vec::new();
+    while let Ok(m) = rx.recv_timeout(Duration::from_secs(3)) {
+        got.push((m.destination.unwrap().name, m.payload));
+        if got.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(got, vec![(format!("{base}/a"), "one".to_string()), (format!("{base}/b/c"), "두번째".to_string())]);
+    assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "non-matching topic delivered");
+    drop(sub);
+    send(format!("{base}/a"), "after unsubscribe");
+    assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "message after unsubscribe");
+
+    let Ok(request_topic) = std::env::var("SOLACE_IT_REQUEST_TOPIC") else {
+        eprintln!("SOLACE_IT_REQUEST_TOPIC not set; reply-topic part skipped");
+        return;
+    };
+    let started = Instant::now();
+    let outcome = conn
+        .send(&SendSpec {
+            destination: Destination::topic(request_topic),
+            payload: "{\"reply\":\"topic\"}".into(),
+            encoding: PayloadEncoding::Binary,
+            persistent: false,
+            reply: Some(ReplySpec { destination: Destination::topic(format!("it/reply/{run}")), timeout: Duration::from_secs(5) }),
+        })
+        .unwrap();
+    match outcome {
+        SendOutcome::Replied(m) => {
+            assert!(m.payload.contains("\\\"reply\\\":\\\"topic\\\""), "{}", m.payload);
+            assert_eq!(m.destination.unwrap().name, format!("it/reply/{run}"));
+            eprintln!("reply via topic in {:?}", started.elapsed());
+        }
+        other => panic!("expected a reply on the topic, got {other:?}"),
+    }
+}
+
+fn uuid_like() -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{}-{nanos}", std::process::id())
+}

@@ -75,9 +75,16 @@ impl SolaceApp {
             StartMode::Exchange => Mode::Exchange,
             StartMode::Browse => Mode::Browse,
         };
+        let topics = app.options.topics.clone();
+        let mode = if topics.is_some() { Mode::Browse } else { mode };
         for alias in app.options.open.clone() {
             match app.config.find(&alias).cloned() {
-                Some(info) => app.open_tab(info, mode),
+                Some(info) => {
+                    app.open_tab(info, mode);
+                    if let (Some(t), Some(tab)) = (&topics, app.tabs.last_mut()) {
+                        tab.set_browse_topics(t);
+                    }
+                }
                 None => app.toast(format!("Alias [{alias}] is not defined"), true),
             }
         }

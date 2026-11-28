@@ -15,6 +15,7 @@ use solclient::{
 };
 
 use super::{Connection, Connector, FlowHandle, FlowNoticeSink, MessageSink, StateSink};
+use crate::topic::{Subscription, TopicRouter};
 use crate::model::{
     ConnState, DestKind, Destination, FlowKind, InboundMessage, PayloadEncoding, RequestSpec, SendOutcome,
     SendSpec,
@@ -55,7 +56,14 @@ impl Connector for SolclientConnector {
             ..SessionOptions::default()
         };
         let state = on_state.clone();
-        let session = Session::create(&ctx, &opts, move |ev| match ev {
+        let router = Arc::new(TopicRouter::default());
+        let rx_router = router.clone();
+        let on_message: Box<dyn Fn(&MessageView<'_>) + Send + Sync> = Box::new(move |view| {
+            if rx_router.dispatch(&inbound(view)) == 0 {
+                tracing::debug!("direct message without a matching subscription");
+            }
+        });
+        let session = Session::create_with_messages(&ctx, &opts, move |ev| match ev {
             // Initial connect is reported by the session actor when `connect()` returns.
             SessionEvent::Up => {}
             SessionEvent::Reconnecting => state(ConnState::Reconnecting),
@@ -64,10 +72,10 @@ impl Connector for SolclientConnector {
             SessionEvent::ConnectFailed(why) => state(ConnState::Failed(why)),
             SessionEvent::RejectedMessage(why) => tracing::warn!(%why, "message rejected"),
             SessionEvent::Other { code, info } => tracing::debug!(code, %info, "session event"),
-        })?;
+        }, Some(on_message))?;
         tracing::info!(user = %info.user_name, vpn = %info.vpn_name, host = %info.host_name, "connecting");
         session.connect()?;
-        Ok(Arc::new(SolclientConnection { session }))
+        Ok(Arc::new(SolclientConnection { session, router }))
     }
 
     fn list_queues(&self, info: &ConnectionInfo) -> Result<Vec<QueueInfo>> {
@@ -78,6 +86,7 @@ impl Connector for SolclientConnector {
 
 struct SolclientConnection {
     session: Session,
+    router: Arc<TopicRouter>,
 }
 
 fn dest_kind(kind: DestKind) -> DestinationKind {
@@ -121,21 +130,45 @@ impl SolclientConnection {
 }
 
 impl Connection for SolclientConnection {
+    fn subscribe(&self, topic: &str, sink: MessageSink) -> Result<Subscription> {
+        self.subscribe_inner(topic, sink)
+    }
+
     fn send(&self, spec: &SendSpec) -> Result<SendOutcome> {
         let mut msg = self.build(&spec.destination, &spec.payload, spec.encoding, spec.persistent)?;
-        let Some(reply) = spec.reply.as_ref().filter(|r| !r.queue.is_empty()) else {
+        let Some(reply) = spec.reply.as_ref().filter(|r| !r.destination.name.trim().is_empty()) else {
             self.session.send(&msg)?;
             return Ok(SendOutcome::Sent);
         };
 
-        // Reply listening: bind a selector flow on the reply queue *before*
-        // sending, so a fast reply cannot be missed. All of this runs on the
-        // session's sender thread; the UI never blocks.
+        // Reply listening: bind a selector flow on the reply queue (or
+        // subscribe to the reply topic) *before* sending, so a fast reply
+        // cannot be missed. All of this runs on the session's sender thread;
+        // the UI never blocks.
         let correlation = uuid::Uuid::new_v4().to_string();
         msg.set_correlation_id(&correlation)?;
-        msg.set_reply_to(DestinationKind::Queue, &reply.queue)?;
+        msg.set_reply_to(dest_kind(reply.destination.kind), &reply.destination.name)?;
         let (tx, rx) = bounded::<InboundMessage>(1);
-        let mut opts = FlowOptions::consume(&reply.queue);
+        if reply.destination.kind == DestKind::Topic {
+            let wanted = correlation.clone();
+            let sub = self.subscribe_inner(
+                &reply.destination.name,
+                Arc::new(move |m: InboundMessage| {
+                    if m.correlation_id.as_deref() == Some(wanted.as_str()) {
+                        let _ = tx.try_send(m);
+                    }
+                }),
+            )?;
+            self.session.send(&msg)?;
+            let outcome = match rx.recv_timeout(reply.timeout) {
+                Ok(m) => SendOutcome::Replied(m),
+                Err(_) => SendOutcome::NoReply,
+            };
+            drop(sub);
+            return Ok(outcome);
+        }
+        let reply_queue = &reply.destination.name;
+        let mut opts = FlowOptions::consume(reply_queue);
         opts.selector = Some(format!("JMSCorrelationID = '{correlation}'"));
         opts.window_size = 1;
         // The callback fully handles the (single) reply, so ack right away.
@@ -149,7 +182,7 @@ impl Connection for SolclientConnection {
                 },
                 |ev| tracing::debug!(?ev, "reply flow event"),
             )
-            .with_context(|| format!("cannot bind reply queue {}", reply.queue))?;
+            .with_context(|| format!("cannot bind reply queue {reply_queue}"))?;
         self.session.send(&msg)?;
         let outcome = match rx.recv_timeout(reply.timeout) {
             Ok(m) => SendOutcome::Replied(m),
@@ -205,6 +238,28 @@ impl Connection for SolclientConnection {
 
 /// Browser window refill threshold (window is 255).
 const BROWSE_REFILL: u32 = 128;
+
+impl SolclientConnection {
+    fn subscribe_inner(&self, topic: &str, sink: MessageSink) -> Result<Subscription> {
+        anyhow::ensure!(!topic.trim().is_empty(), "topic is empty");
+        let (id, first) = self.router.add(topic, sink);
+        if first {
+            if let Err(e) = self.session.subscribe(topic) {
+                self.router.remove(id);
+                return Err(anyhow::Error::new(e).context(format!("cannot subscribe to {topic}")));
+            }
+        }
+        let router = self.router.clone();
+        let session = self.session.clone();
+        Ok(Subscription::new(topic, move || {
+            if let Some((pattern, true)) = router.remove(id) {
+                if let Err(e) = session.unsubscribe(&pattern) {
+                    tracing::warn!(error = %e, topic = %pattern, "unsubscribe failed");
+                }
+            }
+        }))
+    }
+}
 
 struct SolclientFlow {
     flow: Flow,

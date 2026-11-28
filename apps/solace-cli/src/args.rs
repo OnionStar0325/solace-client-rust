@@ -28,6 +28,34 @@ pub struct GlobalArgs {
     /// More log output on stderr (-v info, -vv debug).
     #[arg(long, short = 'v', global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
+    #[command(flatten)]
+    pub conn: ConnArgs,
+}
+
+/// Connection details on the command line. Each one overrides the selected
+/// profile; with `--host` and no connectioninfo.json a profile is built from
+/// these options alone.
+#[derive(Debug, Args, Default, Clone)]
+pub struct ConnArgs {
+    /// Broker host, e.g. tcp://host:55555 (overrides the profile's HostName).
+    #[arg(long, global = true, env = "SOLACE_HOST")]
+    pub host: Option<String>,
+    /// Message VPN (overrides VPNName; default `default` without a profile).
+    #[arg(long, global = true, env = "SOLACE_VPN")]
+    pub vpn: Option<String>,
+    /// Client username (overrides UserName).
+    #[arg(long, short = 'u', global = true, env = "SOLACE_USER")]
+    pub user: Option<String>,
+    /// Password (overrides Password). Prefer SOLACE_PASSWORD or
+    /// --password-stdin: command-line arguments are visible to other users.
+    #[arg(long, global = true, env = "SOLACE_PASSWORD", hide_env_values = true, conflicts_with = "password_stdin")]
+    pub password: Option<String>,
+    /// Read the password from the first line of stdin.
+    #[arg(long, global = true)]
+    pub password_stdin: bool,
+    /// SEMP v2 base URL, e.g. http://host:8080 (overrides SEMPHostName).
+    #[arg(long, global = true, env = "SOLACE_SEMP_HOST")]
+    pub semp_host: Option<String>,
 }
 
 #[derive(Debug, Args, Clone)]
@@ -47,6 +75,8 @@ pub enum Command {
     Browse(FlowArgs),
     /// Consume (remove) messages from a queue.
     Consume(ConsumeArgs),
+    /// Receive from a queue (consume) or from topic subscriptions (wildcards `*`, `>`).
+    Receive(ReceiveArgs),
     /// List queues of the VPN through SEMP v2.
     Queues(QueuesArgs),
     /// List connection profiles.
@@ -63,14 +93,17 @@ pub struct SendArgs {
     /// Values for ${1}, ${2}, ...
     pub inputs: Vec<String>,
     /// Destination queue (default: profile QueueName).
-    #[arg(long, conflicts_with = "topic")]
+    #[arg(long, short = 'q', conflicts_with = "topic")]
     pub queue: Option<String>,
     /// Destination topic.
-    #[arg(long)]
+    #[arg(long, short = 't')]
     pub topic: Option<String>,
-    /// Wait for a reply on this queue (default: profile ReplyQueueName with --listen-reply).
-    #[arg(long)]
+    /// Set reply-to to this queue and wait for the reply on it.
+    #[arg(long, conflicts_with = "reply_topic")]
     pub reply_queue: Option<String>,
+    /// Set reply-to to this topic and wait for the reply through a temporary subscription.
+    #[arg(long)]
+    pub reply_topic: Option<String>,
     /// Wait for a reply on the profile's ReplyQueueName.
     #[arg(long)]
     pub listen_reply: bool,
@@ -93,10 +126,10 @@ pub struct RequestArgs {
     #[command(flatten)]
     pub target: Target,
     /// Request topic.
-    #[arg(long, conflicts_with = "queue")]
+    #[arg(long, short = 't', conflicts_with = "queue")]
     pub topic: Option<String>,
     /// Request queue.
-    #[arg(long)]
+    #[arg(long, short = 'q')]
     pub queue: Option<String>,
     /// Message text (default: stdin).
     #[arg(long, short = 'm', conflicts_with = "file")]
@@ -123,9 +156,33 @@ pub enum OutputFormat {
 pub struct FlowArgs {
     #[command(flatten)]
     pub target: Target,
-    /// Queue name (default: profile QueueName).
+    /// Queue name (default: profile QueueName). Topics cannot be browsed; use `receive --topic`.
     #[arg(long, short = 'q')]
     pub queue: Option<String>,
+    #[command(flatten)]
+    pub stream: StreamArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct ReceiveArgs {
+    #[command(flatten)]
+    pub target: Target,
+    /// Consume (remove) messages from this queue.
+    #[arg(long, short = 'q', conflicts_with = "topic")]
+    pub queue: Option<String>,
+    /// Subscribe to this topic; repeat for several (wildcards `*`, `>`).
+    #[arg(long, short = 't')]
+    pub topic: Vec<String>,
+    /// Confirm that consumed queue messages are removed.
+    #[arg(long, short = 'y')]
+    pub yes: bool,
+    #[command(flatten)]
+    pub stream: StreamArgs,
+}
+
+/// Output and stop conditions shared by browse / consume / receive.
+#[derive(Debug, Args)]
+pub struct StreamArgs {
     /// Stop after N messages.
     #[arg(long, short = 'n')]
     pub count: Option<u64>,
@@ -168,7 +225,7 @@ pub struct ProfilesArgs {
     pub json: bool,
 }
 
-const SUBCOMMANDS: &[&str] = &["send", "request", "browse", "consume", "queues", "profiles", "help"];
+const SUBCOMMANDS: &[&str] = &["send", "request", "browse", "consume", "receive", "queues", "profiles", "help"];
 
 /// Keep the .NET CLI syntax working: `solace-cli -a ALIAS -f FILE in1 in2`
 /// (no sub-command) is treated as `solace-cli send -a ALIAS -f FILE in1 in2`.
@@ -201,6 +258,47 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn receive_takes_queue_or_topics() {
+        let cli = Cli::try_parse_from(os(&["x", "receive", "-t", "a/>", "--topic", "b/*", "-n", "3"])).unwrap();
+        match cli.command {
+            Command::Receive(r) => {
+                assert_eq!(r.topic, vec!["a/>", "b/*"]);
+                assert!(r.queue.is_none());
+                assert_eq!(r.stream.count, Some(3));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(Cli::try_parse_from(os(&["x", "receive", "-q", "Q", "-t", "a"])).is_err(), "queue and topic conflict");
+    }
+
+    #[test]
+    fn send_destinations_and_reply_targets() {
+        let cli = Cli::try_parse_from(os(&["x", "send", "-f", "t.json", "-t", "a/b", "--reply-topic", "r/1"])).unwrap();
+        match cli.command {
+            Command::Send(s) => {
+                assert_eq!(s.topic.as_deref(), Some("a/b"));
+                assert_eq!(s.reply_topic.as_deref(), Some("r/1"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(Cli::try_parse_from(os(&["x", "send", "-f", "t", "-q", "Q", "-t", "T"])).is_err());
+        assert!(Cli::try_parse_from(os(&["x", "send", "-f", "t", "--reply-queue", "R", "--reply-topic", "T"])).is_err());
+    }
+
+    #[test]
+    fn connection_options_are_global() {
+        let cli = Cli::try_parse_from(os(&[
+            "x", "receive", "-t", "a/>", "--host", "tcp://h:55555", "--vpn", "v", "-u", "me", "--semp-host", "http://h:8080",
+        ]))
+        .unwrap();
+        assert_eq!(cli.global.conn.host.as_deref(), Some("tcp://h:55555"));
+        assert_eq!(cli.global.conn.vpn.as_deref(), Some("v"));
+        assert_eq!(cli.global.conn.user.as_deref(), Some("me"));
+        assert_eq!(cli.global.conn.semp_host.as_deref(), Some("http://h:8080"));
+        assert!(Cli::try_parse_from(os(&["x", "profiles", "--password", "p", "--password-stdin"])).is_err());
     }
 
     #[test]

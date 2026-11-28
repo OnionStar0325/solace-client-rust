@@ -106,13 +106,17 @@ sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian
 solace-client                       # 시작 화면에서 프로필 선택
 solace-client --open Local --open Staging      # 탭 2개로 바로 시작
 solace-client --open Local --mode browse       # Browse 모드로 열고 큐 브라우징 자동 시작
+solace-client --open Local --topics "orders/>, alerts/*"   # Browse 모드에서 토픽 모니터링 자동 시작
 solace-client --mock                # 브로커 없이 체험
 ```
 
 - **탭 = 접속 세션.** 탭마다 독립된 세션/스레드/solClient 컨텍스트를 가집니다.
 - **Send / Receive 모드**: Queue/Topic, Publish/Request, Persistent, 인코딩(SDT stream = 원본 호환 / Binary),
-  Listen reply(응답 큐), 큐 Consume, 편집기(Format JSON, Remove escapes, 별칭 확장, 히스토리 Alt+↑/↓, Ctrl+Enter 전송).
-- **Browse 모드**: 비파괴 브라우징, Pause/Resume, Exclude 패턴 on/off, JSON 포맷, 수신/제외 카운터, 스풀 보관(Keep spool).
+  Listen reply(응답 대상 Queue/Topic), Receive(Queue 소비 또는 Topic 구독),
+  편집기(Format JSON, Remove escapes, 별칭 확장, 히스토리 Alt+↑/↓, Ctrl+Enter 전송).
+- **Browse 모드**: 소스 Queue(비파괴 브라우징) 또는 Topic(구독 기반 실시간 모니터링, 쉼표로 여러 개, 와일드카드 `*` `>`),
+  Pause/Resume, Exclude 패턴 on/off, JSON 포맷, 수신/제외 카운터, 스풀 보관(Keep spool).
+  토픽은 Pause 하면 구독을 해제하므로 그동안 발행된 메시지는 받지 않습니다.
 - 두 모드는 같은 메시지 로그(검색·이전/다음 매치·매치만 보기·상세 보기·복사·"Use as message")를 사용합니다.
 - 모드를 바꿔도 다른 모드는 백그라운드에서 계속 동작하며, 탭 헤더에 안 읽은 건수가 표시됩니다.
 ### Browse 스풀
@@ -136,6 +140,29 @@ solace-client --mock                # 브로커 없이 체험
 
 ## CLI
 
+접속 정보는 프로필(`-a`) 대신 또는 프로필 위에 덮어써서 명령줄로 줄 수 있습니다.
+`--host` 가 있고 `connectioninfo.json` 이 없으면 명령줄 값만으로 접속합니다(`--vpn` 기본 `default`).
+
+| 옵션 | 환경 변수 | 덮어쓰는 항목 |
+|---|---|---|
+| `--host` | `SOLACE_HOST` | `HostName` |
+| `--vpn` | `SOLACE_VPN` | `VPNName` |
+| `-u, --user` | `SOLACE_USER` | `UserName` |
+| `--password` / `--password-stdin` | `SOLACE_PASSWORD` | `Password` |
+| `--semp-host` | `SOLACE_SEMP_HOST` | `SEMPHostName` |
+
+> `--password` 값은 같은 머신의 다른 사용자에게 프로세스 목록으로 보일 수 있습니다. `SOLACE_PASSWORD` 나
+> `--password-stdin` 을 쓰십시오.
+
+```shell
+# 설정 파일 없이
+export SOLACE_PASSWORD=admin
+solace-cli --host tcp://broker:55555 --vpn default -u admin receive -t 'orders/>'
+echo "$PW" | solace-cli --host tcp://broker:55555 -u admin --password-stdin request -t svc/echo -m hi
+# 프로필 + 일부만 덮어쓰기
+solace-cli -a Local --host tcp://other:55555 browse -q DEV/QUEUE -n 10
+```
+
 ```shell
 # 원본 문법 그대로 (= send)
 solace-cli -a Local -f examples/templates/sample.json APPLE BANANA
@@ -147,12 +174,27 @@ solace-cli request -a Local --topic svc/echo -m '{"q":1}' --timeout 3000
 solace-cli browse -a Local -q DEV/QUEUE -n 100 --output jsonl > dump.jsonl
 solace-cli browse -a Local --idle-timeout 5 --no-exclude --raw
 solace-cli consume -a Local -q DEV/QUEUE -n 10 --yes      # 메시지 삭제됨
+
+# 송신 대상 직접 지정: -q 큐 / -t 토픽, 응답 대상: --reply-queue 큐 / --reply-topic 토픽
+solace-cli send -a Local -f tpl.json A -t orders/kr/new --reply-topic orders/reply/me
+solace-cli send -a Local -f tpl.json A -q DEV/QUEUE --reply-queue REPLY/DEV/QUEUE
+
+# 수신 대상 직접 지정: 큐(소비, 삭제) 또는 토픽 구독(여러 개, 와일드카드 * >)
+solace-cli receive -a Local -t 'orders/>' -t 'alerts/*/high' -n 100 --output jsonl
+solace-cli receive -a Local -q DEV/QUEUE --yes --idle-timeout 5
 solace-cli queues -a Local --filter dev --json
 solace-cli profiles
 ```
 
 전송 시 메시지마다 `[Enter] send, [k] skip, [a] send all, [q] quit` 를 묻습니다(`--yes` 로 생략).
 실패가 있으면 종료 코드 1.
+
+| 명령 | 대상 지정 | 비고 |
+|---|---|---|
+| `send` | `-q/--queue` 또는 `-t/--topic`, 응답 `--reply-queue` 또는 `--reply-topic` | 기본: 프로필 `QueueName`; `--listen-reply` 는 프로필 `ReplyQueueName` |
+| `request` | `-q/--queue` 또는 `-t/--topic` | 응답은 API 의 P2P inbox 로 수신 |
+| `receive` | `-q/--queue`(소비, `--yes` 필요) 또는 `-t/--topic` 반복 | 토픽은 direct 구독, 와일드카드 `*`(한 레벨/접두어), `>`(나머지 레벨) |
+| `browse` / `consume` | `-q/--queue` | 토픽은 브라우징할 수 없으므로 `receive --topic` 사용 |
 
 ## 테스트
 

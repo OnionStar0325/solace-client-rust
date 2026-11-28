@@ -11,6 +11,7 @@ use solace_core::ConnectionInfo;
 use solace_semp::QueueInfo;
 
 use crate::model::{ConnState, FlowKind, InboundMessage, RequestSpec, SendOutcome, SendSpec};
+use crate::topic::Subscription;
 
 pub use mock::MockConnector;
 pub use solclient::SolclientConnector;
@@ -51,6 +52,9 @@ pub trait Connection: Send + Sync {
         sink: MessageSink,
         notices: FlowNoticeSink,
     ) -> Result<Box<dyn FlowHandle>>;
+    /// Subscribe to a topic (wildcards `*`, `>`); direct messages that match
+    /// go to `sink`. Dropping the returned value unsubscribes.
+    fn subscribe(&self, topic: &str, sink: MessageSink) -> Result<Subscription>;
 }
 
 /// Factory of connections plus management-plane queries.

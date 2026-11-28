@@ -155,6 +155,11 @@ impl SessionTab {
         self.handle.has_pending()
     }
 
+    /// Browse topics instead of the profile queue (used by `--topics`).
+    pub fn set_browse_topics(&mut self, topics: &str) {
+        self.browse.set_topics(topics);
+    }
+
     pub fn focus_search(&mut self) {
         match self.mode {
             Mode::Exchange => self.exchange.log.focus_search(),

@@ -94,8 +94,13 @@ pub enum SessionEvent {
 
 type SessionEventHandler = Box<dyn Fn(SessionEvent) + Send + Sync>;
 
+type SessionMessageHandler = Box<dyn Fn(&MessageView<'_>) + Send + Sync>;
+
 struct SessionCallbacks {
+    lib: Arc<SolClient>,
     on_event: SessionEventHandler,
+    /// Direct (topic) messages; `None` ignores them.
+    on_message: Option<SessionMessageHandler>,
 }
 
 struct SessionInner {
@@ -129,6 +134,18 @@ impl Session {
         opts: &SessionOptions,
         on_event: impl Fn(SessionEvent) + Send + Sync + 'static,
     ) -> Result<Session> {
+        Self::create_with_messages(ctx, opts, on_event, None)
+    }
+
+    /// Like [`Session::create`], plus a handler for direct messages that
+    /// arrive through topic subscriptions ([`Session::subscribe`]). The
+    /// handler runs on the context thread and must not block.
+    pub fn create_with_messages(
+        ctx: &Arc<Context>,
+        opts: &SessionOptions,
+        on_event: impl Fn(SessionEvent) + Send + Sync + 'static,
+        on_message: Option<SessionMessageHandler>,
+    ) -> Result<Session> {
         let api = &ctx.lib.api;
         let mut props = Props::new();
         props
@@ -144,7 +161,8 @@ impl Session {
             props.set("SESSION_CLIENT_NAME", name)?;
         }
 
-        let mut callbacks = Box::new(SessionCallbacks { on_event: Box::new(on_event) });
+        let mut callbacks =
+            Box::new(SessionCallbacks { lib: ctx.lib.clone(), on_event: Box::new(on_event), on_message });
         let user = (&mut *callbacks) as *mut SessionCallbacks as *mut c_void;
         let mut info = ffi::SessionFuncInfo {
             rx_info: ffi::CallbackInfo { callback: std::ptr::null_mut(), user: std::ptr::null_mut() },
@@ -179,6 +197,26 @@ impl Session {
         // SAFETY: the API copies what it needs; msg stays owned by the caller.
         let rc = unsafe { (self.api().session_send_msg)(self.inner.ptr, msg.ptr) };
         check(self.api(), "solClient_session_sendMsg", rc)
+    }
+
+    /// Add a topic subscription (wildcards `*` and `>` allowed) and wait for
+    /// the broker's confirmation.
+    pub fn subscribe(&self, topic: &str) -> Result<()> {
+        let t = crate::props::cstring(topic)?;
+        // SAFETY: valid session; the API copies the topic.
+        let rc = unsafe {
+            (self.api().session_topic_subscribe_ext)(self.inner.ptr, ffi::SUBSCRIBE_WAIT_FOR_CONFIRM, t.as_ptr())
+        };
+        check(self.api(), "solClient_session_topicSubscribeExt", rc)
+    }
+
+    pub fn unsubscribe(&self, topic: &str) -> Result<()> {
+        let t = crate::props::cstring(topic)?;
+        // SAFETY: as above.
+        let rc = unsafe {
+            (self.api().session_topic_unsubscribe_ext)(self.inner.ptr, ffi::SUBSCRIBE_WAIT_FOR_CONFIRM, t.as_ptr())
+        };
+        check(self.api(), "solClient_session_topicUnsubscribeExt", rc)
     }
 
     /// Blocking request/reply.
@@ -255,8 +293,17 @@ unsafe extern "C" fn session_event_trampoline(_s: Opaque, info: *mut ffi::Sessio
     let _ = catch_unwind(AssertUnwindSafe(|| (cb.on_event)(event)));
 }
 
-/// Direct messages are not used; the API still requires a receive callback.
-unsafe extern "C" fn session_rx_trampoline(_s: Opaque, _m: Opaque, _u: *mut c_void) -> c_uint {
+/// Direct messages (topic subscriptions). The message is owned by the API
+/// and only valid during the call.
+unsafe extern "C" fn session_rx_trampoline(_s: Opaque, msg: Opaque, user: *mut c_void) -> c_uint {
+    if user.is_null() || msg.is_null() {
+        return ffi::CALLBACK_OK;
+    }
+    let cb = &*(user as *const SessionCallbacks);
+    if let Some(on_message) = &cb.on_message {
+        let view = MessageView { api: &cb.lib.api, ptr: msg };
+        let _ = catch_unwind(AssertUnwindSafe(|| on_message(&view)));
+    }
     ffi::CALLBACK_OK
 }
 

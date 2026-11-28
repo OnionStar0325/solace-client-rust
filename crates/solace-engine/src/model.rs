@@ -66,9 +66,11 @@ impl PayloadEncoding {
     }
 }
 
+/// Where to wait for the reply of a sent message (its reply-to).
 #[derive(Debug, Clone)]
 pub struct ReplySpec {
-    pub queue: String,
+    /// Queue: a selector flow on the queue. Topic: a temporary subscription.
+    pub destination: Destination,
     pub timeout: Duration,
 }
 
@@ -143,6 +145,43 @@ impl FlowKind {
         match self {
             FlowKind::Browse => 0,
             FlowKind::Consume => 1,
+        }
+    }
+}
+
+/// What a browse / receive slot reads from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlowSource {
+    /// A durable queue (browse or consume flow).
+    Queue(String),
+    /// Direct topic subscriptions (wildcards allowed). Pause unsubscribes:
+    /// messages published while paused are not received.
+    Topics(Vec<String>),
+}
+
+impl FlowSource {
+    /// Parse a comma / whitespace separated topic list.
+    pub fn topics_from(text: &str) -> Self {
+        FlowSource::Topics(
+            text.split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            FlowSource::Queue(q) => q.trim().is_empty(),
+            FlowSource::Topics(t) => t.is_empty(),
+        }
+    }
+
+    /// Display text, e.g. `DEV/QUEUE` or `topic:a/>, b/*`.
+    pub fn label(&self) -> String {
+        match self {
+            FlowSource::Queue(q) => q.clone(),
+            FlowSource::Topics(t) => format!("topic:{}", t.join(", ")),
         }
     }
 }

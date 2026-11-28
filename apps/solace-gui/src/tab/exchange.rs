@@ -7,7 +7,7 @@ use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Keyboard
 use solace_core::template::{self, RenderContext};
 use solace_core::{content, ConnectionInfo, History};
 use solace_engine::{
-    DestKind, Destination, FlowKind, FlowState, PayloadEncoding, ReplySpec, RequestSpec, SendSpec, SessionHandle,
+    DestKind, Destination, FlowKind, FlowSource, FlowState, PayloadEncoding, ReplySpec, RequestSpec, SendSpec, SessionHandle,
 };
 
 use super::{Shared, ViewAction};
@@ -26,6 +26,7 @@ pub struct ExchangeView {
     time_key: Option<String>,
     dest_kind: DestKind,
     dest: String,
+    reply_kind: DestKind,
     reply_queue: String,
     listen_reply: bool,
     send_mode: SendMode,
@@ -34,7 +35,10 @@ pub struct ExchangeView {
     editor: String,
     history: History<String>,
     pending: Option<u64>,
+    /// Receive source: queue (consume) or topic subscriptions.
+    recv_kind: DestKind,
     consume_queue: String,
+    recv_topics: String,
     consume_state: FlowState,
     pub log: MessageLog,
 }
@@ -46,6 +50,7 @@ impl ExchangeView {
             time_key: info.time_key_variable.clone(),
             dest_kind: DestKind::Queue,
             dest: info.queue_name.clone(),
+            reply_kind: DestKind::Queue,
             reply_queue: info.reply_queue_name.clone(),
             listen_reply: false,
             send_mode: SendMode::Publish,
@@ -54,7 +59,9 @@ impl ExchangeView {
             editor: String::new(),
             history: History::new(200),
             pending: None,
+            recv_kind: DestKind::Queue,
             consume_queue: info.reply_queue_name.clone(),
+            recv_topics: String::new(),
             consume_state: FlowState::Idle,
             log: MessageLog::new(id.with("log"), LogStore::memory(capacity)),
         }
@@ -67,7 +74,7 @@ impl ExchangeView {
 
     pub fn on_flow(&mut self, state: FlowState, queue: String) {
         if let FlowState::Failed(why) = &state {
-            self.log.push(std::sync::Arc::new(solace_engine::Record::error(format!("Consume {queue}: {why}"))));
+            self.log.push(std::sync::Arc::new(solace_engine::Record::error(format!("Receive {queue}: {why}"))));
         }
         self.consume_state = state;
     }
@@ -99,7 +106,7 @@ impl ExchangeView {
                 encoding: self.encoding,
                 persistent: self.persistent,
                 reply: (self.listen_reply && !self.reply_queue.trim().is_empty()).then(|| ReplySpec {
-                    queue: self.reply_queue.trim().to_string(),
+                    destination: Destination { kind: self.reply_kind, name: self.reply_queue.trim().to_string() },
                     timeout: Duration::from_millis(shared.config.reply_timeout_ms),
                 }),
             }),
@@ -138,29 +145,53 @@ impl ExchangeView {
         widgets::toolbar(ui, |ui| {
             let publish = self.send_mode == SendMode::Publish;
             ui.add_enabled(publish, egui::Checkbox::new(&mut self.listen_reply, "Listen reply"));
-            ui.add_enabled(
-                publish && self.listen_reply,
-                egui::TextEdit::singleline(&mut self.reply_queue).desired_width(theme::FIELD_W_SHORT).hint_text("reply queue"),
-            );
+            let reply_on = publish && self.listen_reply;
+            ui.add_enabled_ui(reply_on, |ui| {
+                widgets::segmented(ui, &mut self.reply_kind, &[(DestKind::Queue, "Queue"), (DestKind::Topic, "Topic")]);
+            });
+            let hint = if self.reply_kind == DestKind::Queue { "reply queue" } else { "reply topic" };
+            ui.add_enabled(reply_on, egui::TextEdit::singleline(&mut self.reply_queue).desired_width(theme::FIELD_W_SHORT).hint_text(hint))
+                .on_hover_text("Sent as reply-to; the reply is matched by correlation id (topic: temporary subscription)");
             ui.separator();
             let running = matches!(self.consume_state, FlowState::Running | FlowState::Starting | FlowState::Paused);
-            widgets::caption(ui, "Consume");
-            ui.add_enabled(
-                !running,
-                egui::TextEdit::singleline(&mut self.consume_queue).desired_width(theme::FIELD_W_SHORT).hint_text("queue"),
-            );
-            if ui.add_enabled(!running, egui::Button::new("…")).on_hover_text("Pick a queue (SEMP)").clicked() {
-                action = ViewAction::PickQueue(QueueTarget::ConsumeQueue);
-            }
+            widgets::caption(ui, "Receive");
+            ui.add_enabled_ui(!running, |ui| {
+                widgets::segmented(ui, &mut self.recv_kind, &[(DestKind::Queue, "Queue"), (DestKind::Topic, "Topic")]);
+            });
+            let source = match self.recv_kind {
+                DestKind::Queue => {
+                    ui.add_enabled(
+                        !running,
+                        egui::TextEdit::singleline(&mut self.consume_queue).desired_width(theme::FIELD_W_SHORT).hint_text("queue"),
+                    );
+                    if ui.add_enabled(!running, egui::Button::new("…")).on_hover_text("Pick a queue (SEMP)").clicked() {
+                        action = ViewAction::PickQueue(QueueTarget::ConsumeQueue);
+                    }
+                    FlowSource::Queue(self.consume_queue.trim().to_string())
+                }
+                DestKind::Topic => {
+                    ui.add_enabled(
+                        !running,
+                        egui::TextEdit::singleline(&mut self.recv_topics)
+                            .desired_width(theme::FIELD_W_SHORT + 60.0)
+                            .hint_text("topics, e.g. orders/>, alerts/*"),
+                    )
+                    .on_hover_text("Comma separated; wildcards * (one level / prefix) and > (remaining levels)");
+                    FlowSource::topics_from(&self.recv_topics)
+                }
+            };
             if running {
                 if ui.button("Stop").clicked() {
                     handle.stop_flow(FlowKind::Consume);
                 }
-            } else if widgets::button(ui, "Start", connected && !self.consume_queue.trim().is_empty())
-                .on_hover_text("Consumed messages are removed from the queue")
+            } else if widgets::button(ui, "Start", connected && !source.is_empty())
+                .on_hover_text(match self.recv_kind {
+                    DestKind::Queue => "Consumed messages are removed from the queue",
+                    DestKind::Topic => "Subscribes to the topics (direct messages)",
+                })
                 .clicked()
             {
-                handle.start_flow(FlowKind::Consume, self.consume_queue.trim());
+                handle.start_source(FlowKind::Consume, source);
             }
             widgets::status(ui, theme::flow_color(p, &self.consume_state), flow_label(&self.consume_state));
         });

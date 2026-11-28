@@ -11,8 +11,10 @@ pub mod model;
 pub mod pipeline;
 pub mod session;
 pub mod spool;
+pub mod topic;
 
 pub use backend::{create_connector, BackendKind, Connection, Connector, FlowHandle};
 pub use model::*;
 pub use session::{Notify, SessionConfig, SessionEvent, SessionHandle, SpoolRow};
 pub use solace_semp::QueueInfo;
+pub use topic::Subscription;

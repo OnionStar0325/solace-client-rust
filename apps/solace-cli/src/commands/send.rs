@@ -44,11 +44,12 @@ pub fn run(env: &Env, args: SendArgs) -> Result<ExitCode> {
             Destination::queue(info.queue_name.clone())
         }
     };
-    let reply_queue = args
-        .reply_queue
-        .clone()
-        .or_else(|| args.listen_reply.then(|| info.reply_queue_name.clone()))
-        .filter(|q| !q.is_empty());
+    let reply_to = match (&args.reply_topic, &args.reply_queue) {
+        (Some(t), _) => Some(Destination::topic(t.clone())),
+        (None, Some(q)) => Some(Destination::queue(q.clone())),
+        (None, None) => args.listen_reply.then(|| Destination::queue(info.reply_queue_name.clone())),
+    }
+    .filter(|d| !d.name.is_empty());
 
     let template = TemplateFile::load(&args.file)?;
     eprintln!("{} message(s) loaded from {}", template.message.len(), args.file.display());
@@ -61,7 +62,8 @@ pub fn run(env: &Env, args: SendArgs) -> Result<ExitCode> {
     for (i, raw) in template.message.iter().enumerate() {
         let ctx = RenderContext::new(&args.inputs, info.time_key_variable.as_deref());
         let content = template::render(raw, &ctx, &mut rng);
-        println!("--- Prepared Message {}/{} -> {destination}", i + 1, template.message.len());
+        let reply_note = reply_to.as_ref().map(|r| format!(" (reply-to {r})")).unwrap_or_default();
+        println!("--- Prepared Message {}/{} -> {destination}{reply_note}", i + 1, template.message.len());
         println!("{content}");
 
         let Some(conn) = conn.as_ref() else { continue };
@@ -81,8 +83,8 @@ pub fn run(env: &Env, args: SendArgs) -> Result<ExitCode> {
             payload: content,
             encoding: if args.binary { PayloadEncoding::Binary } else { PayloadEncoding::SdtStream },
             persistent: !args.direct,
-            reply: reply_queue.clone().map(|queue| ReplySpec {
-                queue,
+            reply: reply_to.clone().map(|destination| ReplySpec {
+                destination,
                 timeout: Duration::from_millis(env.config.reply_timeout_ms),
             }),
         };

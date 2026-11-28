@@ -25,6 +25,9 @@ pub const RC_FAIL: ReturnCode = -1;
 
 pub const CALLBACK_OK: c_uint = 0;
 
+/// `SOLCLIENT_SUBSCRIBE_FLAGS_WAITFORCONFIRM`: block until the broker confirms.
+pub const SUBSCRIBE_WAIT_FOR_CONFIRM: c_uint = 0x02;
+
 pub const LOG_ERROR: c_uint = 3;
 pub const LOG_WARNING: c_uint = 4;
 pub const LOG_NOTICE: c_uint = 5;
@@ -186,6 +189,8 @@ solclient_api! {
     session_destroy => "solClient_session_destroy": fn(*mut Opaque) -> ReturnCode;
     session_send_msg => "solClient_session_sendMsg": fn(Opaque, Opaque) -> ReturnCode;
     session_send_request => "solClient_session_sendRequest": fn(Opaque, Opaque, *mut Opaque, c_uint) -> ReturnCode;
+    session_topic_subscribe_ext => "solClient_session_topicSubscribeExt": fn(Opaque, c_uint, *const c_char) -> ReturnCode;
+    session_topic_unsubscribe_ext => "solClient_session_topicUnsubscribeExt": fn(Opaque, c_uint, *const c_char) -> ReturnCode;
     session_create_flow => "solClient_session_createFlow": fn(PropArray, Opaque, *mut Opaque, *mut FlowFuncInfo, usize) -> ReturnCode;
 
     flow_start => "solClient_flow_start": fn(Opaque) -> ReturnCode;

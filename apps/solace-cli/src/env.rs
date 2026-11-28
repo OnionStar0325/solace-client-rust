@@ -7,21 +7,41 @@ use anyhow::{Context as _, Result};
 use solace_core::{paths, AppConfig, ConnectionInfo};
 use solace_engine::{create_connector, BackendKind, Connection, Connector};
 
-use crate::args::GlobalArgs;
+use crate::args::{ConnArgs, GlobalArgs};
 
 pub struct Env {
     pub config: AppConfig,
     pub connector: Arc<dyn Connector>,
+    overrides: ConnArgs,
 }
 
 impl Env {
     pub fn load(global: &GlobalArgs) -> Result<Self> {
+        let mut overrides = global.conn.clone();
+        if overrides.password_stdin {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).context("cannot read the password from stdin")?;
+            overrides.password = Some(line.trim_end_matches(['\r', '\n']).to_string());
+        }
         let config = match paths::resolve(global.config.as_deref(), paths::CONNECTION_FILE) {
             Some(path) => {
                 tracing::info!(path = %path.display(), "configuration");
                 AppConfig::load(&path)?
             }
             None if global.mock => mock_config(),
+            // Everything on the command line: no file needed.
+            None if overrides.host.is_some() => {
+                let mut cfg = AppConfig {
+                    connections: vec![ConnectionInfo {
+                        alias: "cli".into(),
+                        vpn_name: "default".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                };
+                cfg.normalize();
+                cfg
+            }
             None => anyhow::bail!(
                 "{} not found (use --config, or place it in the working directory, next to the executable, or in {})",
                 paths::CONNECTION_FILE,
@@ -30,11 +50,15 @@ impl Env {
         };
         let kind = if global.mock { BackendKind::Mock } else { BackendKind::Solclient };
         let lib = global.lib.clone().or_else(|| config.solclient_library.as_ref().map(PathBuf::from));
-        Ok(Self { connector: create_connector(kind, lib), config })
+        Ok(Self { connector: create_connector(kind, lib), config, overrides })
     }
 
+    /// Profile by alias (or the first one) with command-line connection
+    /// options applied on top.
     pub fn profile(&self, alias: Option<&str>) -> Result<ConnectionInfo> {
-        Ok(self.config.select(alias)?.clone())
+        let mut info = self.config.select(alias)?.clone();
+        apply(&mut info, &self.overrides);
+        Ok(info)
     }
 
     pub fn connect(&self, info: &ConnectionInfo) -> Result<Arc<dyn Connection>> {
@@ -62,4 +86,45 @@ fn mock_config() -> AppConfig {
     };
     cfg.normalize();
     cfg
+}
+
+fn apply(info: &mut ConnectionInfo, o: &ConnArgs) {
+    if let Some(v) = &o.host {
+        info.host_name = v.clone();
+    }
+    if let Some(v) = &o.vpn {
+        info.vpn_name = v.clone();
+    }
+    if let Some(v) = &o.user {
+        info.user_name = v.clone();
+    }
+    if let Some(v) = &o.password {
+        info.password = v.clone();
+    }
+    if let Some(v) = &o.semp_host {
+        info.semp_host_name = v.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overrides_replace_only_given_fields() {
+        let mut info = ConnectionInfo {
+            host_name: "tcp://file:55555".into(),
+            vpn_name: "fv".into(),
+            user_name: "fu".into(),
+            password: "fp".into(),
+            semp_host_name: "http://file:8080".into(),
+            ..Default::default()
+        };
+        let o = ConnArgs { host: Some("tcp://cli:55555".into()), password: Some("cp".into()), ..Default::default() };
+        apply(&mut info, &o);
+        assert_eq!(info.host_name, "tcp://cli:55555");
+        assert_eq!(info.password, "cp");
+        assert_eq!((info.vpn_name.as_str(), info.user_name.as_str()), ("fv", "fu"));
+        assert_eq!(info.semp_host_name, "http://file:8080");
+    }
 }

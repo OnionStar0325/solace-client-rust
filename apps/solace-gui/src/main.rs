@@ -39,6 +39,10 @@ pub struct Options {
     /// Start mode of tabs opened with --open.
     #[arg(long, value_enum, default_value_t = StartMode::Exchange)]
     pub mode: StartMode,
+    /// With --open: Browse these topics (comma separated, wildcards * >)
+    /// instead of the profile queue; implies --mode browse.
+    #[arg(long, value_name = "TOPICS")]
+    pub topics: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

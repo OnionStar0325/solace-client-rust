@@ -15,6 +15,7 @@ use solace_core::ConnectionInfo;
 use solace_semp::QueueInfo;
 
 use super::{Connection, Connector, FlowHandle, FlowNoticeSink, MessageSink, StateSink};
+use crate::topic::{Subscription, TopicRouter};
 use crate::model::{DestKind, Destination, FlowKind, InboundMessage, RequestSpec, SendOutcome, SendSpec};
 
 const QUEUE_CAPACITY: usize = 1_000;
@@ -54,6 +55,7 @@ impl Subscriber {
 }
 
 struct Broker {
+    topics: TopicRouter,
     queues: Mutex<BTreeMap<String, VecDeque<Stored>>>,
     subs: Mutex<Vec<Arc<Subscriber>>>,
     next_id: AtomicU64,
@@ -63,6 +65,7 @@ struct Broker {
 impl Broker {
     fn seeded() -> Arc<Self> {
         let b = Arc::new(Broker {
+            topics: TopicRouter::default(),
             queues: Mutex::default(),
             subs: Mutex::default(),
             next_id: AtomicU64::new(0),
@@ -225,14 +228,22 @@ impl Connection for MockConnection {
     fn send(&self, spec: &SendSpec) -> Result<SendOutcome> {
         anyhow::ensure!(!spec.destination.name.trim().is_empty(), "destination is empty");
         let correlation = spec.reply.as_ref().map(|_| uuid::Uuid::new_v4().to_string());
-        if spec.destination.kind == DestKind::Queue {
-            self.broker.publish(&spec.destination.name, spec.payload.clone(), correlation.clone());
+        match spec.destination.kind {
+            DestKind::Queue => self.broker.publish(&spec.destination.name, spec.payload.clone(), correlation.clone()),
+            DestKind::Topic => {
+                let mut m = InboundMessage::new(spec.payload.clone());
+                m.msg_id = Some(self.broker.next_id());
+                m.correlation_id = correlation.clone();
+                m.destination = Some(spec.destination.clone());
+                m.reply_to = spec.reply.as_ref().map(|r| r.destination.clone());
+                self.broker.topics.dispatch(&m);
+            }
         }
         match &spec.reply {
-            Some(reply) if !reply.queue.is_empty() => {
+            Some(reply) if !reply.destination.name.is_empty() => {
                 std::thread::sleep(Duration::from_millis(30).min(reply.timeout));
                 let mut m = echo(&spec.destination, &spec.payload, correlation);
-                m.destination = Some(Destination::queue(reply.queue.clone()));
+                m.destination = Some(reply.destination.clone());
                 Ok(SendOutcome::Replied(m))
             }
             _ => Ok(SendOutcome::Sent),
@@ -273,6 +284,15 @@ impl Connection for MockConnection {
             sub.deliver(Broker::to_inbound(queue, s));
         }
         Ok(Box::new(MockFlow { broker: self.broker.clone(), sub }))
+    }
+
+    fn subscribe(&self, topic: &str, sink: MessageSink) -> Result<Subscription> {
+        anyhow::ensure!(!topic.trim().is_empty(), "topic is empty");
+        let (id, _) = self.broker.topics.add(topic, sink);
+        let broker = self.broker.clone();
+        Ok(Subscription::new(topic, move || {
+            broker.topics.remove(id);
+        }))
     }
 }
 
@@ -363,6 +383,35 @@ mod tests {
         assert_eq!(got.len(), 3);
         flow.processed(got[0].msg_id.unwrap()).unwrap();
         assert_eq!(connector.broker.queues.lock().unwrap()["DEV/QUEUE"].len(), 2, "unacked stay spooled");
+    }
+
+    #[test]
+    fn topic_subscription_receives_matching_messages() {
+        let conn = MockConnector::isolated().connect(&info(), Arc::new(|_| {})).unwrap();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let sub = conn.subscribe("it/orders/>", Arc::new(move |m| tx.send(m).unwrap())).unwrap();
+        for t in ["it/orders/1", "it/other/1", "it/orders/a/b"] {
+            conn.send(&SendSpec {
+                destination: Destination::topic(t),
+                payload: t.into(),
+                encoding: PayloadEncoding::SdtStream,
+                persistent: false,
+                reply: None,
+            })
+            .unwrap();
+        }
+        let got: Vec<String> = rx.try_iter().map(|m| m.payload).collect();
+        assert_eq!(got, vec!["it/orders/1", "it/orders/a/b"]);
+        drop(sub);
+        conn.send(&SendSpec {
+            destination: Destination::topic("it/orders/2"),
+            payload: "late".into(),
+            encoding: PayloadEncoding::SdtStream,
+            persistent: false,
+            reply: None,
+        })
+        .unwrap();
+        assert_eq!(rx.try_iter().count(), 0, "unsubscribed on drop");
     }
 
     #[test]

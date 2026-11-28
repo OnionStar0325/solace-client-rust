@@ -86,7 +86,7 @@ pub struct SessionConfig {
 
 enum Command {
     Job(Job),
-    StartFlow { kind: FlowKind, queue: String },
+    StartFlow { kind: FlowKind, source: FlowSource },
     PauseFlow(FlowKind),
     ResumeFlow(FlowKind),
     StopFlow(FlowKind),
@@ -185,8 +185,13 @@ impl SessionHandle {
     }
 
     pub fn start_flow(&self, kind: FlowKind, queue: impl Into<String>) {
+        self.start_source(kind, FlowSource::Queue(queue.into()));
+    }
+
+    /// Start a browse / receive slot from a queue or from topic subscriptions.
+    pub fn start_source(&self, kind: FlowKind, source: FlowSource) {
         self.stats[kind.index()].reset();
-        let _ = self.cmd_tx.send(Command::StartFlow { kind, queue: queue.into() });
+        let _ = self.cmd_tx.send(Command::StartFlow { kind, source });
     }
 
     pub fn pause_flow(&self, kind: FlowKind) {
@@ -260,15 +265,16 @@ impl Control {
 
         let raw_tx = self.spawn_processor();
         let job_tx = self.spawn_sender(conn.clone());
-        let mut flows: [Option<(String, Arc<dyn FlowHandle>)>; 2] = [None, None];
+        let mut flows: [Option<(String, Active)>; 2] = [None, None];
 
         for cmd in cmd_rx.iter() {
             match cmd {
                 Command::Job(job) => {
                     let _ = job_tx.send(job);
                 }
-                Command::StartFlow { kind, queue } => {
+                Command::StartFlow { kind, source } => {
                     flows[kind.index()] = None;
+                    let queue = source.label();
                     em.emit(SessionEvent::Flow { kind, state: FlowState::Starting, queue: queue.clone() });
                     if kind == FlowKind::Browse {
                         // New browse run: new spool (the previous one is deleted once
@@ -279,6 +285,20 @@ impl Control {
                         }
                         let _ = raw_tx.send(RawMsg::Spool(writer));
                     }
+                    if let FlowSource::Topics(topics) = &source {
+                        let active = Active::Topics { topics: topics.clone(), subs: Vec::new() };
+                        match active.subscribe_all(conn.as_ref(), kind, &raw_tx) {
+                            Ok(active) => {
+                                flows[kind.index()] = Some((queue.clone(), active));
+                                em.emit(SessionEvent::Flow { kind, state: FlowState::Running, queue });
+                            }
+                            Err(e) => {
+                                em.emit(SessionEvent::Flow { kind, state: FlowState::Failed(format!("{e:#}")), queue });
+                            }
+                        }
+                        continue;
+                    }
+                    let FlowSource::Queue(queue_name) = &source else { continue };
                     let tx = raw_tx.clone();
                     let notice_em = em.clone();
                     let q = queue.clone();
@@ -286,7 +306,7 @@ impl Control {
                     let msg_slot = slot.clone();
                     let result = conn.open_flow(
                         kind,
-                        &queue,
+                        queue_name,
                         Arc::new(move |m| {
                             let _ = tx.send(RawMsg::Msg(Raw { kind, msg: m, ack: msg_slot.clone() }));
                         }),
@@ -308,7 +328,7 @@ impl Control {
                     });
                     match result {
                         Ok(handle) => {
-                            flows[kind.index()] = Some((queue.clone(), handle));
+                            flows[kind.index()] = Some((queue.clone(), Active::Queue(handle)));
                             em.emit(SessionEvent::Flow { kind, state: FlowState::Running, queue });
                         }
                         Err(e) => {
@@ -318,12 +338,22 @@ impl Control {
                 }
                 Command::PauseFlow(kind) | Command::ResumeFlow(kind) => {
                     let pause = matches!(cmd, Command::PauseFlow(_));
-                    if let Some((queue, flow)) = &flows[kind.index()] {
-                        let (res, state) = if pause {
-                            (flow.pause(), FlowState::Paused)
-                        } else {
-                            (flow.resume(), FlowState::Running)
+                    if let Some((queue, active)) = flows[kind.index()].take() {
+                        let (res, state, active) = match active {
+                            Active::Queue(flow) => {
+                                let res = if pause { flow.pause() } else { flow.resume() };
+                                (res, if pause { FlowState::Paused } else { FlowState::Running }, Active::Queue(flow))
+                            }
+                            Active::Topics { topics, .. } if pause => {
+                                // Direct messages cannot be held by the broker: unsubscribe.
+                                (Ok(()), FlowState::Paused, Active::Topics { topics, subs: Vec::new() })
+                            }
+                            topics @ Active::Topics { .. } => match topics.subscribe_all(conn.as_ref(), kind, &raw_tx) {
+                                Ok(active) => (Ok(()), FlowState::Running, active),
+                                Err(e) => (Err(e), FlowState::Running, Active::Topics { topics: Vec::new(), subs: Vec::new() }),
+                            },
                         };
+                        flows[kind.index()] = Some((queue.clone(), active));
                         let state = match res {
                             Ok(()) => state,
                             Err(e) => FlowState::Failed(format!("{e:#}")),
@@ -347,7 +377,8 @@ impl Control {
         for cmd in cmd_rx.iter() {
             let ticket = match cmd {
                 Command::Job(Job::Send { ticket, .. }) | Command::Job(Job::Request { ticket, .. }) => ticket,
-                Command::StartFlow { kind, queue } => {
+                Command::StartFlow { kind, source } => {
+                    let queue = source.label();
                     em.emit(SessionEvent::Flow { kind, state: FlowState::Failed("not connected".into()), queue });
                     continue;
                 }
@@ -454,6 +485,38 @@ impl Control {
             tracing::error!(error = %e, "cannot spawn sender thread");
         }
         tx
+    }
+}
+
+/// A running browse / receive slot.
+enum Active {
+    Queue(Arc<dyn FlowHandle>),
+    /// `subs` is empty while paused; it is only held (dropping unsubscribes).
+    Topics {
+        topics: Vec<String>,
+        #[allow(dead_code)]
+        subs: Vec<crate::topic::Subscription>,
+    },
+}
+
+impl Active {
+    /// (Re)subscribe every topic; messages go to the processor like flow messages.
+    fn subscribe_all(self, conn: &dyn Connection, kind: FlowKind, raw_tx: &Sender<RawMsg>) -> anyhow::Result<Active> {
+        let Active::Topics { topics, .. } = self else { return Ok(self) };
+        anyhow::ensure!(!topics.is_empty(), "no topic given");
+        let mut subs = Vec::with_capacity(topics.len());
+        for topic in &topics {
+            let tx = raw_tx.clone();
+            // Direct messages need no acknowledgement: the slot stays empty.
+            let slot: Arc<AckSlot> = Arc::new(OnceLock::new());
+            subs.push(conn.subscribe(
+                topic,
+                Arc::new(move |m| {
+                    let _ = tx.send(RawMsg::Msg(Raw { kind, msg: m, ack: slot.clone() }));
+                }),
+            )?);
+        }
+        Ok(Active::Topics { topics, subs })
     }
 }
 
@@ -574,12 +637,12 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut seen = Vec::new();
         while Instant::now() < deadline {
-            for ev in handle.drain(1000) {
-                let hit = pred(&ev);
-                seen.push(ev);
-                if hit {
-                    return seen;
-                }
+            // Keep the whole drained batch: events after the hit are returned too.
+            let batch = handle.drain(1000);
+            let hit = batch.iter().any(&pred);
+            seen.extend(batch);
+            if hit {
+                return seen;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -598,7 +661,7 @@ mod tests {
             payload: "{\"a\":1}".into(),
             encoding: PayloadEncoding::SdtStream,
             persistent: true,
-            reply: Some(ReplySpec { queue: "REPLY/DEV/QUEUE".into(), timeout: Duration::from_secs(1) }),
+            reply: Some(ReplySpec { destination: Destination::queue("REPLY/DEV/QUEUE"), timeout: Duration::from_secs(1) }),
         });
         let seen = wait_for(&h, |e| matches!(e, SessionEvent::SendFinished { ticket: t, ok: true } if *t == ticket));
         assert!(seen.iter().any(|e| matches!(e, SessionEvent::Record { record, .. } if record.kind == RecordKind::Reply)));
@@ -660,6 +723,90 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!dir.exists(), "spool directory must be deleted after the session ends");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Send to a topic; returns every event seen until the send finished.
+    fn send_topic(h: &SessionHandle, topic: &str, payload: &str) -> Vec<SessionEvent> {
+        let t = h.send(SendSpec {
+            destination: Destination::topic(topic),
+            payload: payload.into(),
+            encoding: PayloadEncoding::SdtStream,
+            persistent: false,
+            reply: None,
+        });
+        wait_for(h, |e| matches!(e, SessionEvent::SendFinished { ticket, .. } if *ticket == t))
+    }
+
+    fn received(events: &[SessionEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::Record { target: LogTarget::Exchange, record } if record.kind == RecordKind::Received => {
+                    Some(record.content.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn topic_receive_pause_resume() {
+        let info = ConnectionInfo { alias: "t".into(), ..Default::default() };
+        let h = SessionHandle::spawn(Arc::new(MockConnector::isolated()), info, Arc::new(|| {}));
+        wait_for(&h, |e| matches!(e, SessionEvent::State(ConnState::Connected)));
+        h.start_source(FlowKind::Consume, FlowSource::topics_from("a/>, b/*"));
+        wait_for(&h, |e| matches!(e, SessionEvent::Flow { state: FlowState::Running, queue, .. } if queue == "topic:a/>, b/*"));
+
+        let mut seen = Vec::new();
+        seen.extend(send_topic(&h, "a/1/2", "one"));
+        seen.extend(send_topic(&h, "c/1", "not mine"));
+        seen.extend(send_topic(&h, "b/x", "two"));
+        h.pause_flow(FlowKind::Consume);
+        seen.extend(wait_for(&h, |e| matches!(e, SessionEvent::Flow { state: FlowState::Paused, .. })));
+        seen.extend(send_topic(&h, "a/9", "while paused"));
+        h.resume_flow(FlowKind::Consume);
+        seen.extend(wait_for(&h, |e| matches!(e, SessionEvent::Flow { state: FlowState::Running, .. })));
+        seen.extend(send_topic(&h, "a/10", "after resume"));
+        std::thread::sleep(Duration::from_millis(100));
+        seen.extend(h.drain(1000));
+        assert_eq!(received(&seen), vec!["one", "two", "after resume"]);
+    }
+
+    #[test]
+    fn browse_topic_goes_through_spool() {
+        let base = std::env::temp_dir().join(format!("session-topic-spool-{}", std::process::id()));
+        let info = ConnectionInfo { alias: "t".into(), ..Default::default() };
+        let cfg = SessionConfig {
+            spool: Some(SpoolConfig { base_dir: base.clone(), segment_bytes: 1 << 20, max_bytes: 1 << 30 }),
+        };
+        let h = SessionHandle::spawn_with(Arc::new(MockConnector::isolated()), info, Arc::new(|| {}), cfg);
+        wait_for(&h, |e| matches!(e, SessionEvent::State(ConnState::Connected)));
+        h.start_source(FlowKind::Browse, FlowSource::Topics(vec!["mon/>".into()]));
+        wait_for(&h, |e| matches!(e, SessionEvent::Flow { state: FlowState::Running, .. }));
+        for i in 0..5 {
+            let t = h.send(SendSpec {
+                destination: Destination::topic(format!("mon/{i}")),
+                payload: format!("{{\"i\":{i}}}"),
+                encoding: PayloadEncoding::SdtStream,
+                persistent: false,
+                reply: None,
+            });
+            let _ = t;
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut rows = 0;
+        while rows < 5 && Instant::now() < deadline {
+            for ev in h.drain(1000) {
+                if let SessionEvent::Spooled { rows: r } = ev {
+                    assert!(r.iter().all(|x| x.record.destination.starts_with("mon/")));
+                    rows += r.len();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(rows, 5);
+        drop(h);
         let _ = std::fs::remove_dir_all(base);
     }
 }
