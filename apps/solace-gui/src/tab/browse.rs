@@ -15,11 +15,12 @@ use solace_engine::spool::SpoolFiles;
 use solace_engine::{CollectInfo, DestKind, FlowKind, FlowSource, FlowState, Record, SessionHandle};
 
 use super::exchange::flow_label;
-use super::ViewAction;
+use super::{dest_label, ViewAction};
 use crate::dialogs::queue_list::QueueTarget;
 use crate::dialogs::collect::CollectDialog;
 use crate::message_log::{LogStore, MessageLog};
 use crate::{theme, widgets};
+use solace_i18n::tr;
 
 pub struct BrowseView {
     /// Queue (browse, non-destructive) or topic subscriptions (live monitor).
@@ -99,7 +100,7 @@ impl BrowseView {
 
     pub fn on_flow(&mut self, state: FlowState, queue: String) {
         if let FlowState::Failed(why) = &state {
-            self.log.push(Arc::new(Record::error(format!("Browse {queue}: {why}"))));
+            self.log.push(Arc::new(Record::error(tr!("browse.flow_failed", queue = queue, why = why))));
         }
         self.active_queue = queue;
         self.state = state;
@@ -112,15 +113,15 @@ impl BrowseView {
 
         widgets::toolbar(ui, |ui| {
             ui.add_enabled_ui(!busy, |ui| {
-                widgets::segmented(ui, &mut self.source_kind, &[(DestKind::Queue, "Queue"), (DestKind::Topic, "Topic")]);
+                widgets::segmented(ui, &mut self.source_kind, &[(DestKind::Queue, dest_label(DestKind::Queue)), (DestKind::Topic, dest_label(DestKind::Topic))]);
             });
             match self.source_kind {
                 DestKind::Queue => {
                     ui.add_enabled(
                         !busy,
-                        egui::TextEdit::singleline(&mut self.queue).desired_width(theme::FIELD_W).hint_text("queue to browse"),
+                        egui::TextEdit::singleline(&mut self.queue).desired_width(theme::FIELD_W).hint_text(tr!("browse.queue_hint")),
                     );
-                    if ui.add_enabled(!busy, egui::Button::new("…")).on_hover_text("Pick a queue (SEMP)").clicked() {
+                    if ui.add_enabled(!busy, egui::Button::new("…")).on_hover_text(tr!("common.pick_queue")).clicked() {
                         action = ViewAction::PickQueue(QueueTarget::BrowseQueue);
                     }
                 }
@@ -129,19 +130,16 @@ impl BrowseView {
                         !busy,
                         egui::TextEdit::singleline(&mut self.topics)
                             .desired_width(theme::FIELD_W + 60.0)
-                            .hint_text("topics to monitor, e.g. orders/>, alerts/*"),
+                            .hint_text(tr!("browse.topics_hint")),
                     )
-                    .on_hover_text(
-                        "Live topic monitor (direct subscription, comma separated, wildcards * and >). \
-                         Only messages published while subscribed are shown.",
-                    );
+                    .on_hover_text(tr!("browse.topics_hover"));
                 }
             }
             match self.state {
                 FlowState::Running => {
-                    let pause = ui.button("Pause");
+                    let pause = ui.button(tr!("browse.pause"));
                     let pause = if self.source_kind == DestKind::Topic {
-                        pause.on_hover_text("Unsubscribes: messages published while paused are not received")
+                        pause.on_hover_text(tr!("browse.pause_topic_hover"))
                     } else {
                         pause
                     };
@@ -150,7 +148,7 @@ impl BrowseView {
                     }
                 }
                 FlowState::Paused => {
-                    if widgets::primary(ui, "Resume", true).clicked() {
+                    if widgets::primary(ui, tr!("browse.resume"), true).clicked() {
                         handle.resume_flow(FlowKind::Browse);
                     }
                 }
@@ -159,31 +157,30 @@ impl BrowseView {
                 }
                 FlowState::Idle | FlowState::Failed(_) => {
                     let source = self.source();
-                    let label = if self.source_kind == DestKind::Queue { "Browse" } else { "Subscribe" };
+                    let label = if self.source_kind == DestKind::Queue { tr!("browse.start") } else { tr!("browse.subscribe") };
                     if widgets::primary(ui, label, connected && !source.is_empty()).clicked() {
                         self.log.clear();
                         handle.start_source(FlowKind::Browse, source);
                     }
                 }
             }
-            if widgets::button(ui, "Stop", busy).clicked() {
+            if widgets::button(ui, tr!("common.stop"), busy).clicked() {
                 handle.stop_flow(FlowKind::Browse);
             }
             widgets::status(ui, theme::flow_color(p, &self.state), flow_label(&self.state));
             ui.separator();
             let settings = handle.settings(FlowKind::Browse);
-            widgets::atomic_checkbox(ui, &settings.exclude, &format!("Exclude ({})", self.exclude_count))
-                .on_hover_text("Drop messages matching ExcludePatterns");
-            widgets::atomic_checkbox(ui, &settings.format_json, "Format JSON");
+            widgets::atomic_checkbox(ui, &settings.exclude, &tr!("browse.exclude", n = self.exclude_count))
+                .on_hover_text(tr!("browse.exclude_hover"));
+            widgets::atomic_checkbox(ui, &settings.format_json, tr!("common.format_json"));
             if let Some(files) = self.log.store().files() {
                 let mut keep = files.keep();
                 if ui
-                    .checkbox(&mut keep, "Keep spool")
-                    .on_hover_text(format!(
-                        "Spool: {}
-Kept spools are moved to {} when the run ends; otherwise they are deleted.",
-                        files.dir().display(),
-                        files.kept_dir().display()
+                    .checkbox(&mut keep, tr!("browse.keep_spool"))
+                    .on_hover_text(tr!(
+                        "browse.keep_spool_hover",
+                        dir = files.dir().display(),
+                        kept = files.kept_dir().display()
                     ))
                     .changed()
                 {
@@ -191,22 +188,23 @@ Kept spools are moved to {} when the run ends; otherwise they are deleted.",
                 }
             }
             ui.separator();
-            if ui.button("Collect…").on_hover_text("Store matching messages to JSON Lines or SQLite").clicked() {
+            if ui.button(tr!("browse.collect")).on_hover_text(tr!("browse.collect_hover")).clicked() {
                 self.collect_dialog.open = true;
             }
             for c in &self.collectors {
                 let s = &c.stats;
                 let errors = s.errors.load(Ordering::Relaxed);
-                let text = format!(
-                    "⬇ {} {} · {} written",
-                    c.name,
-                    s.matched.load(Ordering::Relaxed),
-                    s.written.load(Ordering::Relaxed)
+                let text = tr!(
+                    "browse.collector_stats",
+                    name = c.name,
+                    matched = s.matched.load(Ordering::Relaxed),
+                    written = s.written.load(Ordering::Relaxed)
                 );
                 let color = if errors > 0 { p.err } else { p.ok };
                 let mut hover = format!("{} ({})", c.output.display(), c.format.label());
                 if let Some(e) = s.last_error.lock().ok().and_then(|g| g.clone()) {
-                    hover.push_str(&format!("\n{errors} error(s), last: {e}"));
+                    hover.push('\n');
+                    hover.push_str(&tr!("browse.collector_errors", n = errors, error = e));
                 }
                 ui.label(RichText::new(text).small().color(color)).on_hover_text(hover);
             }
@@ -216,10 +214,10 @@ Kept spools are moved to {} when the run ends; otherwise they are deleted.",
             }
             let stats = handle.stats(FlowKind::Browse);
             ui.label(
-                RichText::new(format!(
-                    "received {} · excluded {}",
-                    stats.received.load(Ordering::Relaxed),
-                    stats.excluded.load(Ordering::Relaxed)
+                RichText::new(tr!(
+                    "browse.stats",
+                    received = stats.received.load(Ordering::Relaxed),
+                    excluded = stats.excluded.load(Ordering::Relaxed)
                 ))
                 .small()
                 .color(p.text_dim),

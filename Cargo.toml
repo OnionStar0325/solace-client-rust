@@ -5,6 +5,7 @@ members = [
     "crates/solclient",
     "crates/solace-semp",
     "crates/solace-engine",
+    "crates/solace-i18n",
     "apps/solace-cli",
     "apps/solace-gui",
 ]
@@ -21,6 +22,7 @@ solace-core = { path = "crates/solace-core" }
 solclient = { path = "crates/solclient" }
 solace-semp = { path = "crates/solace-semp" }
 solace-engine = { path = "crates/solace-engine" }
+solace-i18n = { path = "crates/solace-i18n" }
 
 aho-corasick = "1"
 memchr = "2"

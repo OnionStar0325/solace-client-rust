@@ -191,8 +191,10 @@ impl AppConfig {
         Self::from_json_raw(&text).with_context(|| format!("cannot parse {}", path.display()))
     }
 
+    /// Write as pretty JSON with the OS line ending.
     pub fn save(&self, path: &Path) -> Result<()> {
-        let text = serde_json::to_string_pretty(self)?;
+        let mut text = crate::content::to_os_newlines(&serde_json::to_string_pretty(self)?).into_owned();
+        text.push_str(crate::content::LINE_ENDING);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
@@ -298,6 +300,20 @@ mod tests {
         let json = serde_json::to_string(&raw).unwrap();
         assert!(!json.contains("Noname"), "saving raw does not write derived values");
         assert_eq!(raw.normalized(), AppConfig::from_json(LIST).unwrap());
+    }
+
+    #[test]
+    fn save_uses_os_line_endings() {
+        let path = std::env::temp_dir().join(format!("cfg-eol-{}.json", std::process::id()));
+        AppConfig::from_json(LIST).unwrap().save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(text.ends_with(crate::content::LINE_ENDING));
+        if cfg!(windows) {
+            assert_eq!(text.matches('\n').count(), text.matches("\r\n").count(), "every line ends with CRLF");
+        } else {
+            assert!(!text.contains('\r'));
+        }
     }
 
     #[test]

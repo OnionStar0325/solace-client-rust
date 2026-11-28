@@ -8,6 +8,7 @@ use solace_core::ConnectionInfo;
 use solace_engine::{Connector, Notify, QueueInfo};
 
 use crate::{theme, widgets};
+use solace_i18n::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueTarget {
@@ -72,7 +73,7 @@ impl QueueListDialog {
 
         let mut open = self.open;
         let mut picked = None;
-        egui::Window::new(format!("Queues — {title}"))
+        egui::Window::new(tr!("queues.title", title = title))
             .id(self.id)
             .open(&mut open)
             .collapsible(false)
@@ -83,7 +84,7 @@ impl QueueListDialog {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .desired_width(theme::FIELD_W)
-                            .hint_text("Filter queue name"),
+                            .hint_text(tr!("queues.filter_hint")),
                     );
                     if self.loading.is_some() {
                         ui.spinner();
@@ -98,7 +99,7 @@ impl QueueListDialog {
                     .iter()
                     .filter(|q| q.queue_name.to_lowercase().contains(&needle))
                     .collect();
-                ui.label(RichText::new(format!("{} of {} queue(s) — double-click to select", rows.len(), self.queues.len())).small().color(p.text_dim));
+                ui.label(RichText::new(tr!("queues.count", shown = rows.len(), total = self.queues.len())).small().color(p.text_dim));
                 let row_h = ui.text_style_height(&TextStyle::Monospace) + 6.0;
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_h, rows.len(), |ui, range| {
                     for q in &rows[range] {

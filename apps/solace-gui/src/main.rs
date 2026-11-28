@@ -49,6 +49,10 @@ pub struct Options {
     /// With --open: start these collector presets from connectioninfo.json (repeatable).
     #[arg(long, value_name = "NAME")]
     pub collect: Vec<String>,
+    /// UI language code (en, ko); overrides View > Language. Default: the
+    /// saved choice, else the system language (SOLACE_LANG overrides it).
+    #[arg(long, value_name = "CODE")]
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -88,7 +92,9 @@ fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     let (writer, guard) = tracing_appender::non_blocking(appender);
     let filter = tracing_subscriber::EnvFilter::try_from_env("SOLACE_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer).with_ansi(false).init();
+    // Log lines end with the OS line ending.
+    let make_writer = move || solace_core::content::OsNewlineWriter(writer.clone());
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(make_writer).with_ansi(false).init();
     tracing::info!(dir = %dir.display(), "logging started");
     Some(guard)
 }

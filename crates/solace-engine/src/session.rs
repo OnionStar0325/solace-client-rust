@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender, TrySendError};
 use solace_core::{content, CollectorConfig, ConnectionInfo, ExcludeFilter};
+use solace_i18n::tr;
 
 use crate::backend::{Connection, Connector, FlowHandle};
 use crate::model::*;
@@ -384,7 +385,7 @@ impl Control {
                         match Collector::open(spec) {
                             Ok(c) => collectors.push(c),
                             Err(e) => {
-                                em.record(LogTarget::Browse, Record::error(format!("Collector `{}`: {e:#}", spec.name)));
+                                em.record(LogTarget::Browse, Record::error(tr!("engine.collector_failed", name = spec.name, error = format!("{e:#}"))));
                             }
                         }
                     }
@@ -410,7 +411,7 @@ impl Control {
                 }
                 _ => continue,
             };
-            em.record(LogTarget::Exchange, Record::error(format!("Not connected: {why}")));
+            em.record(LogTarget::Exchange, Record::error(tr!("engine.not_connected", why = why)));
             em.emit(SessionEvent::SendFinished { ticket, ok: false });
         }
     }
@@ -421,7 +422,7 @@ impl Control {
         match SpoolFiles::create(&cfg.base_dir, &label).and_then(|files| SpoolWriter::new(files, cfg)) {
             Ok(w) => Some(w),
             Err(e) => {
-                self.emitter.record(LogTarget::Browse, Record::error(format!("Spool disabled, keeping messages in memory: {e}")));
+                self.emitter.record(LogTarget::Browse, Record::error(tr!("engine.spool_disabled", error = e)));
                 None
             }
         }
@@ -468,17 +469,17 @@ impl Control {
                     Job::Send { ticket, spec } => {
                         em.record(LogTarget::Exchange, Record::new(RecordKind::Sent, spec.destination.to_string(), spec.payload.clone()));
                         let ok = match conn.send(&spec) {
-                            Ok(SendOutcome::Sent) => em.record(LogTarget::Exchange, Record::info("Done.")),
+                            Ok(SendOutcome::Sent) => em.record(LogTarget::Exchange, Record::info(tr!("engine.done"))),
                             Ok(SendOutcome::Replied(m)) => {
                                 let (body, formatted) = fmt(&m.payload);
                                 em.record(LogTarget::Exchange, Record::from_inbound(RecordKind::Reply, &m, body, formatted))
                             }
                             Ok(SendOutcome::NoReply) => {
                                 let ms = spec.reply.as_ref().map_or(Duration::ZERO, |r| r.timeout).as_millis();
-                                em.record(LogTarget::Exchange, Record::error(format!("No Reply (waited {ms} ms)")))
+                                em.record(LogTarget::Exchange, Record::error(tr!("engine.no_reply", ms = ms)))
                             }
                             Err(e) => {
-                                em.record(LogTarget::Exchange, Record::error(format!("Send failed: {e:#}")));
+                                em.record(LogTarget::Exchange, Record::error(tr!("engine.send_failed", error = format!("{e:#}"))));
                                 em.emit(SessionEvent::SendFinished { ticket, ok: false });
                                 continue;
                             }
@@ -496,7 +497,7 @@ impl Control {
                             Err(e) => {
                                 em.record(
                                     LogTarget::Exchange,
-                                    Record::error(format!("Request failed or no reply received: {e:#}")),
+                                    Record::error(tr!("engine.request_failed", error = format!("{e:#}"))),
                                 );
                                 (ticket, false)
                             }
@@ -603,8 +604,10 @@ impl ProcessorWorker {
         let i = kind.index();
         if let Some(record) = self.processor.process(kind, &msg, &self.settings[i], &self.stats[i]) {
             if kind == FlowKind::Browse {
+                // Store what the log shows: formatted when Format JSON is on.
+                let body = crate::collect::stored_body(&msg, &record);
                 for c in &mut self.collectors {
-                    c.offer(&msg);
+                    c.offer(&msg, &body);
                 }
             }
             let spooled = kind == FlowKind::Browse && self.spool_record(record.clone());
@@ -644,7 +647,7 @@ impl ProcessorWorker {
                 tracing::error!(error = %e, "spool write failed; falling back to memory");
                 self.flush();
                 self.spool = None;
-                self.em.record(LogTarget::Browse, Record::error(format!("Spool write failed, keeping messages in memory: {e}")));
+                self.em.record(LogTarget::Browse, Record::error(tr!("engine.spool_write_failed", error = e)));
                 false
             }
         }
@@ -889,6 +892,9 @@ mod tests {
         let lines = std::fs::read_to_string(&jsonl).unwrap();
         assert_eq!(lines.lines().count(), 1, "{lines}");
         assert!(lines.contains("apple"));
+        // Format JSON is on by default: the stored body is the formatted one.
+        let stored: serde_json::Value = serde_json::from_str(lines.lines().next().unwrap()).unwrap();
+        assert!(stored["payload"].as_str().unwrap().contains("\n  \"ITEM\": \"apple\""), "{stored}");
         let conn = rusqlite::Connection::open(&db).unwrap();
         let payload: String = conn.query_row("SELECT payload FROM messages", [], |r| r.get(0)).unwrap();
         assert!(payload.contains("한글"));

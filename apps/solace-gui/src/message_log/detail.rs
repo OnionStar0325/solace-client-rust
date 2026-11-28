@@ -63,7 +63,7 @@ impl DetailState {
 pub fn load(source: Source) -> Result<Loaded, String> {
     let record = match source {
         Source::Mem(r) => (*r).clone(),
-        Source::File(entry, files) => SpoolReader::new(files).read(&entry).map_err(|e| format!("spool read failed: {e}"))?,
+        Source::File(entry, files) => SpoolReader::new(files).read(&entry).map_err(|e| solace_i18n::tr!("log.spool_read_failed", error = e))?,
     };
     let pretty = (!record.formatted).then(|| solace_core::content::pretty_json(&record.content)).flatten();
     let formatted_now = pretty.is_some();

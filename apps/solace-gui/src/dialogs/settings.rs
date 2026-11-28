@@ -12,6 +12,7 @@ use solace_core::{paths, AppConfig, CollectorConfig, ConnectionInfo, ExcludeFilt
 use solace_engine::collect::{compile_patterns, CollectFormat};
 
 use crate::{theme, widgets};
+use solace_i18n::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -59,34 +60,38 @@ pub fn affected_tabs(original: &AppConfig, edited: &AppConfig, open_aliases: &[S
 pub fn validate(cfg: &AppConfig) -> Vec<String> {
     let mut errors = Vec::new();
     for (i, c) in cfg.connections.iter().enumerate() {
-        let label = if c.alias.trim().is_empty() { format!("connection #{}", i + 1) } else { c.alias.clone() };
+        let label = if c.alias.trim().is_empty() { tr!("settings.connection_n", n = i + 1) } else { c.alias.clone() };
         if c.alias.trim().is_empty() {
-            errors.push(format!("{label}: alias is empty"));
+            errors.push(tr!("settings.alias_empty", label = label));
         } else if cfg.connections.iter().filter(|o| o.alias.trim() == c.alias.trim()).count() > 1 {
-            errors.push(format!("{label}: alias is used more than once"));
+            errors.push(tr!("settings.alias_duplicate", label = label));
         }
         if c.host_name.trim().is_empty() {
-            errors.push(format!("{label}: host is empty"));
+            errors.push(tr!("settings.host_empty", label = label));
         }
         if let Err(e) = ExcludeFilter::new(&non_empty(c.exclude_patterns())) {
             errors.push(format!("{label}: {e:#}"));
         }
     }
     if let Err(e) = ExcludeFilter::new(&non_empty(&cfg.exclude_patterns)) {
-        errors.push(format!("global exclude patterns: {e:#}"));
+        errors.push(tr!("settings.global_exclude", error = format!("{e:#}")));
     }
     for (i, c) in cfg.collectors.iter().enumerate() {
-        let label = if c.name.trim().is_empty() { format!("collector #{}", i + 1) } else { format!("collector {}", c.name) };
+        let label = if c.name.trim().is_empty() {
+            tr!("settings.collector_n", n = i + 1)
+        } else {
+            tr!("settings.collector_named", name = c.name)
+        };
         if c.name.trim().is_empty() {
-            errors.push(format!("{label}: name is empty"));
+            errors.push(tr!("settings.name_empty", label = label));
         } else if cfg.collectors.iter().filter(|o| o.name.trim().eq_ignore_ascii_case(c.name.trim())).count() > 1 {
-            errors.push(format!("{label}: name is used more than once"));
+            errors.push(tr!("settings.name_duplicate", label = label));
         }
         if let Err(e) = compile_patterns(&c.patterns) {
             errors.push(format!("{label}: {e:#}"));
         }
         if c.output.trim().is_empty() {
-            errors.push(format!("{label}: output is empty"));
+            errors.push(tr!("settings.output_empty", label = label));
         }
         if let Err(e) = CollectFormat::resolve(c) {
             errors.push(format!("{label}: {e:#}"));
@@ -188,7 +193,7 @@ impl SettingsDialog {
         }
         let mut action = SettingsAction::None;
         let mut open = self.open;
-        egui::Window::new("Settings")
+        egui::Window::new(tr!("settings.title"))
             .id(egui::Id::new("settings-dialog"))
             .open(&mut open)
             .collapsible(false)
@@ -196,22 +201,26 @@ impl SettingsDialog {
             .show(ctx, |ui| {
                 let p = theme::palette(ui);
                 ui.horizontal(|ui| {
-                    widgets::caption(ui, "File");
+                    widgets::caption(ui, tr!("field.file"));
                     ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(520.0));
-                    if ui.button("Load").on_hover_text("Read this file (discards unsaved edits)").clicked() {
+                    if ui.button(tr!("settings.load")).on_hover_text(tr!("settings.load_hover")).clicked() {
                         self.reload();
                     }
                 });
                 if let Some(e) = &self.load_error {
                     ui.label(RichText::new(e).small().color(p.err));
                 } else if !self.exists {
-                    ui.label(RichText::new("The file does not exist yet; Save creates it.").small().color(p.warn));
+                    ui.label(RichText::new(tr!("settings.not_exists")).small().color(p.warn));
                 }
                 ui.add_space(4.0);
                 widgets::segmented(
                     ui,
                     &mut self.section,
-                    &[(Section::Connections, "Connections"), (Section::General, "General"), (Section::Collectors, "Collectors")],
+                    &[
+                        (Section::Connections, tr!("settings.connections")),
+                        (Section::General, tr!("settings.general")),
+                        (Section::Collectors, tr!("settings.collectors")),
+                    ],
                 );
                 ui.separator();
                 egui::ScrollArea::vertical().max_height(ui.available_height() - 90.0).auto_shrink([false, false]).show(ui, |ui| {
@@ -227,22 +236,22 @@ impl SettingsDialog {
                     ui.label(RichText::new(e).small().color(p.warn));
                 }
                 if errors.len() > 4 {
-                    ui.label(RichText::new(format!("… {} more", errors.len() - 4)).small().color(p.warn));
+                    ui.label(RichText::new(tr!("settings.more", n = errors.len() - 4)).small().color(p.warn));
                 }
                 let dirty = self.draft != self.original || !self.exists;
                 ui.horizontal(|ui| {
-                    if widgets::primary(ui, if self.exists { "Save" } else { "Create" }, errors.is_empty() && dirty).clicked() {
+                    if widgets::primary(ui, if self.exists { tr!("settings.save") } else { tr!("settings.create") }, errors.is_empty() && dirty).clicked() {
                         action = SettingsAction::Save {
                             path: PathBuf::from(self.path.trim()),
                             config: Box::new(cleaned(self.draft.clone())),
                             original: Box::new(self.original.clone()),
                         };
                     }
-                    if widgets::button(ui, "Revert", self.draft != self.original).clicked() {
+                    if widgets::button(ui, tr!("settings.revert"), self.draft != self.original).clicked() {
                         self.draft = self.original.clone();
                     }
                     ui.label(
-                        RichText::new("General and spool options apply to tabs opened after saving.").small().color(p.text_dim),
+                        RichText::new(tr!("settings.apply_note")).small().color(p.text_dim),
                     );
                 });
             });
@@ -262,13 +271,13 @@ impl SettingsDialog {
             ui.vertical(|ui| {
                 ui.set_width(180.0);
                 for (i, c) in self.draft.connections.iter().enumerate() {
-                    let label = if c.alias.is_empty() { format!("(unnamed #{})", i + 1) } else { c.alias.clone() };
+                    let label = if c.alias.is_empty() { tr!("settings.unnamed", n = i + 1) } else { c.alias.clone() };
                     if ui.selectable_label(i == self.conn, label).clicked() {
                         self.conn = i;
                     }
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Add").clicked() {
+                    if ui.button(tr!("common.add")).clicked() {
                         self.draft.connections.push(ConnectionInfo {
                             alias: unique_name("New", self.draft.connections.iter().map(|c| c.alias.as_str())),
                             vpn_name: "default".into(),
@@ -276,13 +285,13 @@ impl SettingsDialog {
                         });
                         self.conn = self.draft.connections.len() - 1;
                     }
-                    if ui.add_enabled(self.conn < self.draft.connections.len(), egui::Button::new("Copy")).clicked() {
+                    if ui.add_enabled(self.conn < self.draft.connections.len(), egui::Button::new(tr!("common.copy"))).clicked() {
                         let mut c = self.draft.connections[self.conn].clone();
                         c.alias = unique_name(&c.alias, self.draft.connections.iter().map(|c| c.alias.as_str()));
                         self.draft.connections.push(c);
                         self.conn = self.draft.connections.len() - 1;
                     }
-                    if ui.add_enabled(self.conn < self.draft.connections.len(), egui::Button::new("Delete")).clicked() {
+                    if ui.add_enabled(self.conn < self.draft.connections.len(), egui::Button::new(tr!("common.delete"))).clicked() {
                         self.draft.connections.remove(self.conn);
                         self.conn = self.conn.saturating_sub(1);
                     }
@@ -291,32 +300,32 @@ impl SettingsDialog {
             ui.separator();
             let show_password = &mut self.show_password;
             let Some(c) = self.draft.connections.get_mut(self.conn) else {
-                ui.label("No connection. Add one.");
+                ui.label(tr!("settings.no_connection"));
                 return;
             };
             egui::Grid::new("settings-conn").num_columns(2).spacing([theme::GAP, theme::ROW_PAD]).show(ui, |ui| {
-                text_row(ui, "Alias", &mut c.alias, "tab title / CLI -a");
-                text_row(ui, "Host", &mut c.host_name, "tcp://host:55555");
-                text_row(ui, "VPN", &mut c.vpn_name, "default");
-                text_row(ui, "User", &mut c.user_name, "");
-                widgets::caption(ui, "Password");
+                text_row(ui, tr!("field.alias"), &mut c.alias, tr!("hint.alias"));
+                text_row(ui, tr!("field.host"), &mut c.host_name, "tcp://host:55555");
+                text_row(ui, tr!("field.vpn"), &mut c.vpn_name, "default");
+                text_row(ui, tr!("field.user"), &mut c.user_name, "");
+                widgets::caption(ui, tr!("field.password"));
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut c.password).password(!*show_password).desired_width(300.0));
-                        ui.checkbox(show_password, "show");
+                        ui.checkbox(show_password, tr!("common.show"));
                     });
                     ui.label(
-                        RichText::new("Stored in plain text in this file.").small().color(theme::palette(ui).text_dim),
+                        RichText::new(tr!("settings.password_plain")).small().color(theme::palette(ui).text_dim),
                     );
                 });
                 ui.end_row();
-                text_row(ui, "Queue", &mut c.queue_name, "default send / browse queue");
-                text_row(ui, "Reply queue", &mut c.reply_queue_name, "");
-                text_row(ui, "SEMP host", &mut c.semp_host_name, "http://host:8080");
-                opt_text_row(ui, "Time key", &mut c.time_key_variable, "inherits General when empty");
-                widgets::caption(ui, "Exclude");
+                text_row(ui, tr!("field.queue"), &mut c.queue_name, tr!("hint.queue"));
+                text_row(ui, tr!("field.reply_queue"), &mut c.reply_queue_name, "");
+                text_row(ui, tr!("field.semp_host"), &mut c.semp_host_name, "http://host:8080");
+                opt_text_row(ui, tr!("field.time_key"), &mut c.time_key_variable, tr!("hint.inherits_general"));
+                widgets::caption(ui, tr!("field.exclude"));
                 let mut list = c.exclude_patterns.clone().unwrap_or_default();
-                if lines_edit(ui, &mut list, "regex per line; inherits General when empty") {
+                if lines_edit(ui, &mut list, tr!("hint.exclude_profile")) {
                     c.exclude_patterns = Some(list);
                 }
                 ui.end_row();
@@ -327,21 +336,21 @@ impl SettingsDialog {
     fn general_ui(&mut self, ui: &mut egui::Ui) {
         let d = &mut self.draft;
         egui::Grid::new("settings-general").num_columns(2).spacing([theme::GAP, theme::ROW_PAD]).show(ui, |ui| {
-            opt_text_row(ui, "Time key variable", &mut d.time_key_variable, "e.g. TimeKey for ${TimeKey}");
-            widgets::caption(ui, "Exclude patterns");
-            lines_edit(ui, &mut d.exclude_patterns, "regex per line (browse drops matching messages)");
+            opt_text_row(ui, tr!("field.time_key_variable"), &mut d.time_key_variable, tr!("hint.time_key"));
+            widgets::caption(ui, tr!("field.exclude_patterns"));
+            lines_edit(ui, &mut d.exclude_patterns, tr!("hint.exclude_global"));
             ui.end_row();
-            num_row(ui, "Max records", &mut d.max_records, 100..=10_000_000);
-            num_row(ui, "Reply timeout (ms)", &mut d.reply_timeout_ms, 100..=600_000);
-            num_row(ui, "Request timeout (ms)", &mut d.request_timeout_ms, 100..=600_000);
-            opt_text_row(ui, "solClient library", &mut d.solclient_library, "libsolclient file or its folder (e.g. .../lib/win-x64)");
-            widgets::caption(ui, "Browse spool");
-            ui.checkbox(&mut d.spool_enabled, "write browsed messages to a spool file");
+            num_row(ui, tr!("field.max_records"), &mut d.max_records, 100..=10_000_000);
+            num_row(ui, tr!("field.reply_timeout"), &mut d.reply_timeout_ms, 100..=600_000);
+            num_row(ui, tr!("field.request_timeout"), &mut d.request_timeout_ms, 100..=600_000);
+            opt_text_row(ui, tr!("field.solclient_library"), &mut d.solclient_library, tr!("hint.solclient_library"));
+            widgets::caption(ui, tr!("field.browse_spool"));
+            ui.checkbox(&mut d.spool_enabled, tr!("settings.spool_enabled"));
             ui.end_row();
-            opt_text_row(ui, "Spool dir", &mut d.spool_dir, "default: per-user data dir");
-            num_row(ui, "Spool max (MB)", &mut d.spool_max_mb, 1..=1_000_000);
-            num_row(ui, "Spool segment (MB)", &mut d.spool_segment_mb, 1..=4_096);
-            num_row(ui, "Hot window (MB)", &mut d.hot_max_mb, 1..=65_536);
+            opt_text_row(ui, tr!("field.spool_dir"), &mut d.spool_dir, tr!("hint.spool_dir"));
+            num_row(ui, tr!("field.spool_max"), &mut d.spool_max_mb, 1..=1_000_000);
+            num_row(ui, tr!("field.spool_segment"), &mut d.spool_segment_mb, 1..=4_096);
+            num_row(ui, tr!("field.hot_window"), &mut d.hot_max_mb, 1..=65_536);
         });
     }
 
@@ -350,20 +359,20 @@ impl SettingsDialog {
             ui.vertical(|ui| {
                 ui.set_width(180.0);
                 for (i, c) in self.draft.collectors.iter().enumerate() {
-                    let label = if c.name.is_empty() { format!("(unnamed #{})", i + 1) } else { c.name.clone() };
+                    let label = if c.name.is_empty() { tr!("settings.unnamed", n = i + 1) } else { c.name.clone() };
                     if ui.selectable_label(i == self.collector, label).clicked() {
                         self.collector = i;
                     }
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Add").clicked() {
+                    if ui.button(tr!("common.add")).clicked() {
                         self.draft.collectors.push(CollectorConfig {
                             name: unique_name("collector", self.draft.collectors.iter().map(|c| c.name.as_str())),
                             ..Default::default()
                         });
                         self.collector = self.draft.collectors.len() - 1;
                     }
-                    if ui.add_enabled(self.collector < self.draft.collectors.len(), egui::Button::new("Delete")).clicked() {
+                    if ui.add_enabled(self.collector < self.draft.collectors.len(), egui::Button::new(tr!("common.delete"))).clicked() {
                         self.draft.collectors.remove(self.collector);
                         self.collector = self.collector.saturating_sub(1);
                     }
@@ -371,17 +380,17 @@ impl SettingsDialog {
             });
             ui.separator();
             let Some(c) = self.draft.collectors.get_mut(self.collector) else {
-                ui.label("No collector preset. Add one.");
+                ui.label(tr!("settings.no_collector"));
                 return;
             };
             egui::Grid::new("settings-collector").num_columns(2).spacing([theme::GAP, theme::ROW_PAD]).show(ui, |ui| {
-                text_row(ui, "Name", &mut c.name, "");
-                widgets::caption(ui, "Patterns");
-                lines_edit(ui, &mut c.patterns, "regex per line; any match stores the message");
+                text_row(ui, tr!("field.name"), &mut c.name, "");
+                widgets::caption(ui, tr!("field.patterns"));
+                lines_edit(ui, &mut c.patterns, tr!("hint.patterns"));
                 ui.end_row();
-                text_row(ui, "Output", &mut c.output, ".jsonl or .db / .sqlite (appended)");
-                opt_text_row(ui, "Format", &mut c.format, "empty = by extension; jsonl | sqlite");
-                opt_text_row(ui, "Table", &mut c.table, "SQLite table, default messages");
+                text_row(ui, tr!("field.output"), &mut c.output, tr!("hint.output"));
+                opt_text_row(ui, tr!("field.format"), &mut c.format, tr!("hint.format"));
+                opt_text_row(ui, tr!("field.table"), &mut c.table, tr!("hint.table"));
             });
         });
     }

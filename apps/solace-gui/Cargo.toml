@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 solace-core.workspace = true
 solace-engine.workspace = true
+solace-i18n.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true

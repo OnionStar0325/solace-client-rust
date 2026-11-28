@@ -9,6 +9,7 @@ license.workspace = true
 solace-core.workspace = true
 solclient.workspace = true
 solace-semp.workspace = true
+solace-i18n.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 crossbeam-channel.workspace = true

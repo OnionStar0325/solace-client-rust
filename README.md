@@ -18,6 +18,7 @@ crates/
   solclient       Solace C API(libsolclient) 최소 FFI. 런타임 동적 로딩 → 빌드에 SDK 불필요
   solace-semp     SEMP v2 모니터 API (큐 목록, 페이지네이션 지원)
   solace-engine   세션 액터, 메시지 파이프라인, 백엔드(solclient / mock)
+  solace-i18n     다국어 UI 문자열: locales/<언어>.json 카탈로그 + 언어 선택
 apps/
   solace-cli      CLI  (bin: solace-cli)
   solace-gui      데스크톱 GUI (bin: solace-client)
@@ -136,11 +137,17 @@ solace-client --mock                # 브로커 없이 체험
 
 Browse(Queue/Topic) 중 본문이 패턴(정규식, 하나라도 일치)에 맞는 메시지를 JSON Lines 또는 SQLite 파일에 **추가 적재**합니다.
 
-- 적용 순서: Exclude 패턴 → 수집 필터. 원문(포맷 전 본문)으로 판단하고 원문을 저장합니다.
+- 적용 순서: Exclude 패턴 → 수집 필터. 일치 여부는 받은 원문으로 판단합니다(패턴이 포맷 여부에 영향받지 않음).
+- 저장 본문은 로그에 보이는 것과 같습니다: **Format JSON** 이 켜져 있으면 포맷된 JSON, 꺼져 있으면 원문(CLI 는 `--raw` 일 때 원문).
+- 개행은 OS 기준입니다(Windows CRLF, Linux/macOS LF): JSON Lines 행 구분, 포맷된 본문의 줄바꿈.
+  받은 그대로 저장하는 원문 본문은 바이트 그대로 둡니다. `connectioninfo.json` 저장과 로그 파일도 OS 개행을 씁니다.
 - 형식: `Format` 이 없으면 확장자로 결정(`.db` `.sqlite` `.sqlite3` = SQLite, 그 외 = JSON Lines). 파일·테이블이 없으면 만들고, 있으면 이어서 씁니다.
 - JSON Lines 한 줄: `{"time","timeMs","msgId","destination","correlationId","collector","payload"}`
 - SQLite 테이블(기본 `messages`, `Table` 로 변경):
   `id, received_at, received_ms, msg_id, destination, correlation_id, collector, payload` (+ `received_ms` 인덱스, WAL 모드)
+  - 배치를 기록할 때마다 WAL 을 본 파일에 반영(checkpoint)하므로, 수집 중에도 `.db` 파일 하나만 복사하면 기록된 데이터가 모두 들어 있습니다.
+    수집을 멈추면 `-wal` 파일을 비웁니다. 다른 도구가 DB 를 읽고 있으면 반영이 다음 배치로 미뤄질 수 있습니다.
+  - 본문의 줄바꿈은 실제 개행 문자로 저장됩니다. 일부 DB 뷰어는 그리드 셀에서 이를 `\n` 으로 표시합니다(값 편집기·`sqlite3` CLI 에서는 여러 줄로 보임).
 - 쓰기는 처리 스레드에서 하며(UI 비차단), SQLite 는 512건 또는 100 ms 단위 트랜잭션으로 묶습니다.
 - GUI: Browse 툴바의 **Collect…** 에서 프리셋을 불러오거나 패턴/출력을 입력해 시작·교체·중지하고, **Save preset** 으로 설정 파일에 저장합니다.
   실행 중에도 바로 적용되며 툴바에 일치/기록 건수가 표시됩니다. 시작 옵션: `solace-client --open Local --mode browse --collect orders`.
@@ -172,6 +179,11 @@ sqlite3 C:/data/orders.db "select received_at, json_extract(payload,'$.orderId')
 > Keep spool 을 쓰지 마십시오.
 
 - 단축키: Ctrl+T 새 탭, Ctrl+W 닫기, Ctrl+Tab 다음 탭, Ctrl+F 검색.
+- 언어: **보기 > 언어** 에서 시스템 / English / 한국어 를 고르면 즉시 바뀌고 다음 실행에도 유지됩니다.
+  우선순위: `--lang ko` > 저장된 선택 > 시스템 언어(`SOLACE_LANG` 로 덮어쓰기 가능). 이미 표시된 로그 문구는 바뀌지 않습니다.
+  CLI 출력은 스크립트 호환을 위해 영어로 유지됩니다.
+- 언어 추가: `crates/solace-i18n/locales/<코드>.json` (en.json 과 같은 키) 을 만들고 `LANGUAGES` 에 한 줄 추가합니다.
+  `cargo test -p solace-i18n` 이 누락 키, 자리표시자(`{name}`) 불일치, 코드에서 쓰는 미정의 키를 검사합니다.
 - 로그: Windows `%LOCALAPPDATA%\solace-client\logs`, Linux `~/.local/share/solace-client/logs`, macOS `~/Library/Application Support/solace-client/logs` (`SOLACE_LOG=debug` 로 상세화).
 
 ## CLI

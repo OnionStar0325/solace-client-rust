@@ -15,6 +15,7 @@ use solace_engine::{ConnState, Connector, FlowKind, LogTarget, Notify, SessionCo
 use crate::dialogs::collect::CollectAction;
 use crate::dialogs::queue_list::{QueueListDialog, QueueTarget};
 use crate::{theme, widgets};
+use solace_i18n::tr;
 
 use browse::BrowseView;
 use exchange::ExchangeView;
@@ -33,9 +34,28 @@ pub enum Mode {
 impl Mode {
     pub fn label(self) -> &'static str {
         match self {
-            Mode::Exchange => "Send / Receive",
-            Mode::Browse => "Browse",
+            Mode::Exchange => tr!("mode.exchange"),
+            Mode::Browse => tr!("mode.browse"),
         }
+    }
+}
+
+/// Translated connection state.
+pub fn conn_label(state: &ConnState) -> &'static str {
+    match state {
+        ConnState::Connecting => tr!("conn.connecting"),
+        ConnState::Connected => tr!("conn.connected"),
+        ConnState::Reconnecting => tr!("conn.reconnecting"),
+        ConnState::Disconnected(_) => tr!("conn.disconnected"),
+        ConnState::Failed(_) => tr!("conn.failed"),
+    }
+}
+
+/// Translated queue / topic label.
+pub fn dest_label(kind: solace_engine::DestKind) -> &'static str {
+    match kind {
+        solace_engine::DestKind::Queue => tr!("dest.queue"),
+        solace_engine::DestKind::Topic => tr!("dest.topic"),
     }
 }
 
@@ -121,8 +141,8 @@ impl SessionTab {
             match ev {
                 SessionEvent::State(s) => {
                     let text = match &s {
-                        ConnState::Failed(why) | ConnState::Disconnected(why) => format!("{}: {why}", s.label()),
-                        other => other.label().to_string(),
+                        ConnState::Failed(why) | ConnState::Disconnected(why) => format!("{}: {why}", conn_label(&s)),
+                        other => conn_label(other).to_string(),
                     };
                     let record = Arc::new(match s {
                         ConnState::Failed(_) | ConnState::Disconnected(_) => solace_engine::Record::error(text),
@@ -226,7 +246,7 @@ impl SessionTab {
                 }] = 0;
             }
             ui.separator();
-            let status = widgets::status(ui, theme::conn_color(p, &self.state), self.state.label());
+            let status = widgets::status(ui, theme::conn_color(p, &self.state), conn_label(&self.state));
             if let ConnState::Failed(why) | ConnState::Disconnected(why) = &self.state {
                 status.on_hover_text(why);
             }
@@ -236,7 +256,7 @@ impl SessionTab {
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let can_reconnect = matches!(self.state, ConnState::Failed(_) | ConnState::Disconnected(_));
-                if widgets::button(ui, "Reconnect", can_reconnect).clicked() {
+                if widgets::button(ui, tr!("conn.reconnect"), can_reconnect).clicked() {
                     self.reconnect();
                 }
             });

@@ -1,0 +1,13 @@
+[package]
+name = "solace-i18n"
+description = "UI text catalogs (one JSON file per language) and runtime language selection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sys-locale = "0.3"
+
+[dev-dependencies]
+regex.workspace = true

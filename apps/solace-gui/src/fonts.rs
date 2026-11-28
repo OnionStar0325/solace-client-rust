@@ -22,12 +22,13 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/nanum/NanumGothic.ttf", 0),
 ];
 
-pub fn install(ctx: &egui::Context) {
+/// Returns `false` when no CJK font was found.
+pub fn install(ctx: &egui::Context) -> bool {
     let mut fonts = FontDefinitions::default();
     let found = CANDIDATES.iter().find_map(|(path, index)| {
         std::fs::read(path).ok().map(|bytes| (path, *index, bytes))
     });
-    match found {
+    let found = match found {
         Some((path, index, bytes)) => {
             let mut data = FontData::from_owned(bytes);
             data.index = index;
@@ -36,8 +37,13 @@ pub fn install(ctx: &egui::Context) {
                 fonts.families.entry(family).or_default().push("cjk-fallback".into());
             }
             tracing::info!(font = %path, "CJK fallback font loaded");
+            true
         }
-        None => tracing::warn!("no CJK font found; non-Latin text may render as boxes"),
-    }
+        None => {
+            tracing::warn!("no CJK font found; non-Latin text may render as boxes");
+            false
+        }
+    };
     ctx.set_fonts(fonts);
+    found
 }

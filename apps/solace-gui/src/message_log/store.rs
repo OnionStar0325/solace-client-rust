@@ -273,20 +273,22 @@ impl LogStore {
             None => {
                 let mut s = format!("{} / {}", self.items.len(), self.capacity);
                 if self.dropped > 0 {
-                    s.push_str(&format!("  ({} dropped)", self.dropped));
+                    s.push_str("  ");
+                    s.push_str(&solace_i18n::tr!("log.dropped", n = self.dropped));
                 }
                 s
             }
             Some(sp) => {
-                let mut s = format!(
-                    "{} msgs · hot {} ({:.0} MB) · spool {:.1} MB",
-                    self.items.len(),
-                    sp.hot.len(),
-                    sp.hot_bytes as f64 / 1_048_576.0,
-                    sp.files.bytes_on_disk() as f64 / 1_048_576.0
+                let mut s = solace_i18n::tr!(
+                    "log.spool_summary",
+                    n = self.items.len(),
+                    hot = sp.hot.len(),
+                    hot_mb = format!("{:.0}", sp.hot_bytes as f64 / 1_048_576.0),
+                    spool_mb = format!("{:.1}", sp.files.bytes_on_disk() as f64 / 1_048_576.0)
                 );
                 if self.dropped > 0 {
-                    s.push_str(&format!("  ({} evicted)", self.dropped));
+                    s.push_str("  ");
+                    s.push_str(&solace_i18n::tr!("log.evicted", n = self.dropped));
                 }
                 s
             }

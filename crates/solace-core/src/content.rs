@@ -1,5 +1,7 @@
 //! Message content helpers.
 
+use std::borrow::Cow;
+use std::io::{self, Write};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -8,6 +10,62 @@ static ESCAPED_DQ: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?m)\\(")([\w\s\-_:\.]*)\\(")"#).unwrap());
 static ESCAPED_SQ: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)\\(')([\w\s\-_]*)\\(')").unwrap());
+
+/// Line ending of the running OS, used for every text file the app writes.
+pub const LINE_ENDING: &str = if cfg!(windows) { "\r\n" } else { "\n" };
+
+/// Convert line breaks to the OS line ending ([`LINE_ENDING`]). Existing
+/// CRLF pairs are kept, so the conversion is idempotent.
+pub fn to_os_newlines(text: &str) -> Cow<'_, str> {
+    to_newlines(text, LINE_ENDING)
+}
+
+fn to_newlines<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
+    if ending == "\n" {
+        if !text.contains('\r') {
+            return Cow::Borrowed(text);
+        }
+        return Cow::Owned(text.replace("\r\n", "\n"));
+    }
+    if !text.contains('\n') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + text.len() / 16);
+    let mut prev = '\0';
+    for c in text.chars() {
+        if c == '\n' && prev != '\r' {
+            out.push('\r');
+        }
+        out.push(c);
+        prev = c;
+    }
+    Cow::Owned(out)
+}
+
+/// `io::Write` adapter that writes `\n` as the OS line ending (log files).
+pub struct OsNewlineWriter<W: Write>(pub W);
+
+impl<W: Write> Write for OsNewlineWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if LINE_ENDING == "\n" || !buf.contains(&b'\n') {
+            return self.0.write_all(buf).map(|()| buf.len());
+        }
+        let mut out = Vec::with_capacity(buf.len() + 8);
+        let mut prev = 0u8;
+        for &b in buf {
+            if b == b'\n' && prev != b'\r' {
+                out.push(b'\r');
+            }
+            out.push(b);
+            prev = b;
+        }
+        self.0.write_all(&out).map(|()| buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
 
 /// Pretty-print JSON (key order preserved). `None` if `text` is not JSON.
 pub fn pretty_json(text: &str) -> Option<String> {
@@ -66,6 +124,18 @@ mod tests {
         let out = pretty_json(r#"{"z":1,"a":[1,2]}"#).unwrap();
         assert!(out.find("\"z\"").unwrap() < out.find("\"a\"").unwrap());
         assert!(pretty_json("plain text").is_none());
+    }
+
+    #[test]
+    fn newline_conversion() {
+        assert_eq!(to_newlines("a\nb\r\nc", "\r\n"), "a\r\nb\r\nc");
+        assert_eq!(to_newlines("a\r\nb\nc", "\n"), "a\nb\nc");
+        assert!(matches!(to_newlines("no breaks", "\r\n"), Cow::Borrowed(_)));
+        let once = to_os_newlines("x\ny").into_owned();
+        assert_eq!(to_os_newlines(&once), once, "idempotent");
+        let mut w = OsNewlineWriter(Vec::new());
+        w.write_all(b"one\ntwo\n").unwrap();
+        assert_eq!(w.0, format!("one{LINE_ENDING}two{LINE_ENDING}").into_bytes());
     }
 
     #[test]

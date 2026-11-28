@@ -25,6 +25,7 @@ use solace_engine::{Record, SpoolRow};
 pub use store::LogStore;
 
 use crate::{theme, widgets};
+use solace_i18n::tr;
 use detail::DetailState;
 use search::{SearchMsg, SearchRun};
 
@@ -60,6 +61,12 @@ pub struct MessageLog {
     pub auto_scroll: bool,
     focus_search: bool,
     detail: DetailState,
+    /// Last list scroll position: (offset, max offset).
+    last_scroll: Option<(f32, f32)>,
+    /// Jump to the newest row on the next frame (Auto scroll just enabled).
+    follow_now: bool,
+    /// Row count / newest seq the list was last scrolled for.
+    followed: (usize, u64),
 }
 
 impl MessageLog {
@@ -82,6 +89,9 @@ impl MessageLog {
             auto_scroll: true,
             focus_search: false,
             detail: DetailState::Empty,
+            last_scroll: None,
+            follow_now: true,
+            followed: (0, 0),
         }
     }
 
@@ -156,6 +166,12 @@ impl MessageLog {
     pub fn clear(&mut self) {
         self.store.clear();
         self.reset_view();
+    }
+
+    /// Turning Auto scroll on jumps to the newest row on the next frame.
+    pub fn set_auto_scroll(&mut self, on: bool) {
+        self.follow_now |= on && !self.auto_scroll;
+        self.auto_scroll = on;
     }
 
     pub fn focus_search(&mut self) {
@@ -289,9 +305,9 @@ impl MessageLog {
                     egui::TextEdit::singleline(&mut self.search_text)
                         .id(search_id)
                         .desired_width(theme::FIELD_W)
-                        .hint_text("Search"),
+                        .hint_text(tr!("log.search_hint")),
                 )
-                .on_hover_text("ASCII case-insensitive. Enter = next match, Shift+Enter = previous, Ctrl+F = focus");
+                .on_hover_text(tr!("log.search_hover"));
             if std::mem::take(&mut self.focus_search) {
                 resp.request_focus();
             }
@@ -322,22 +338,22 @@ impl MessageLog {
             if let Some(e) = &self.search_error {
                 ui.label(RichText::new(e).small().color(p.err));
             }
-            if widgets::button(ui, "◀", n > 0).on_hover_text("Previous match").clicked() {
+            if widgets::button(ui, "◀", n > 0).on_hover_text(tr!("log.previous")).clicked() {
                 self.step_match(false);
             }
-            if widgets::button(ui, "▶", n > 0).on_hover_text("Next match").clicked() {
+            if widgets::button(ui, "▶", n > 0).on_hover_text(tr!("log.next")).clicked() {
                 self.step_match(true);
             }
-            ui.checkbox(&mut self.only_matches, "Matches only");
+            ui.checkbox(&mut self.only_matches, tr!("log.matches_only"));
             ui.separator();
-            ui.checkbox(&mut self.auto_scroll, "Auto scroll");
-            if widgets::button(ui, "Clear", !self.store.is_empty()).clicked() {
+            let mut auto = self.auto_scroll;
+            if ui.checkbox(&mut auto, tr!("log.auto_scroll")).on_hover_text(tr!("log.auto_scroll_hover")).changed() {
+                self.set_auto_scroll(auto);
+            }
+            if widgets::button(ui, tr!("common.clear"), !self.store.is_empty()).clicked() {
                 self.clear();
             }
-            ui.label(RichText::new(self.store.summary()).small().color(p.text_dim)).on_hover_text(
-                "Memory log: records kept / capacity (MaxRecords). Spool log: all records are on disk, \
-                 the newest stay in memory (MaxRecords / HotMaxMB).",
-            );
+            ui.label(RichText::new(self.store.summary()).small().color(p.text_dim)).on_hover_text(tr!("log.summary_hover"));
         });
     }
 
@@ -348,7 +364,7 @@ impl MessageLog {
         let filtered = self.only_matches && !self.query.is_empty();
         let total = if filtered { self.match_count() } else { self.store.len() };
         if total == 0 {
-            widgets::empty_state(ui, "No messages", if filtered { "No record matches the search." } else { "Messages appear here." });
+            widgets::empty_state(ui, tr!("log.empty_title"), if filtered { tr!("log.empty_no_match") } else { tr!("log.empty_hint") });
             return;
         }
 
@@ -356,6 +372,17 @@ impl MessageLog {
             .id_salt(self.id.with("list"))
             .auto_shrink([false, false])
             .stick_to_bottom(self.auto_scroll);
+        // Auto scroll is driven here, not only by egui's stick_to_bottom: that
+        // flag is cleared by any wheel/drag/programmatic scroll and only comes
+        // back when the offset is exactly at the end, so the checkbox could
+        // stay checked while nothing followed (and re-checking did nothing).
+        let spacing = ui.spacing().item_spacing.y;
+        let grew = (total, self.store.end_seq()) != self.followed;
+        let force_bottom = self.auto_scroll && self.scroll_to.is_none() && (self.follow_now || grew);
+        if force_bottom {
+            // Clamped to the real end by the scroll area.
+            area = area.vertical_scroll_offset(total as f32 * (row_h + spacing));
+        }
         if let Some(seq) = self.scroll_to.take() {
             let row = if filtered {
                 self.match_index(seq)
@@ -370,7 +397,7 @@ impl MessageLog {
         }
 
         let mut clicked = None;
-        area.show_rows(ui, row_h, total, |ui, range| {
+        let output = area.show_rows(ui, row_h, total, |ui, range| {
             let width = ui.available_width();
             for row in range {
                 let seq = if filtered {
@@ -405,6 +432,15 @@ impl MessageLog {
                 }
             }
         });
+        let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
+        let offset = output.state.offset.y;
+        self.last_scroll = Some((offset, max_offset));
+        self.follow_now = false;
+        self.followed = (total, self.store.end_seq());
+        // The user scrolled away from the newest row: reflect it in the checkbox.
+        if self.auto_scroll && !force_bottom && max_offset - offset > row_h {
+            self.auto_scroll = false;
+        }
         if let Some(seq) = clicked {
             self.selected = Some(seq);
             self.auto_scroll = false;
@@ -427,7 +463,7 @@ impl MessageLog {
         let (loaded, show_all) = match &mut self.detail {
             DetailState::Empty => {
                 ui.centered_and_justified(|ui| {
-                    ui.label(RichText::new("Select a message to see its content").color(p.text_dim));
+                    ui.label(RichText::new(tr!("log.select_hint")).color(p.text_dim));
                 });
                 return LogAction::None;
             }
@@ -449,26 +485,26 @@ impl MessageLog {
             ui.label(widgets::tag(rec.kind.label(), theme::record_color(p, rec.kind)));
             ui.label(RichText::new(rec.time.format("%Y-%m-%d %H:%M:%S%.3f").to_string()).monospace());
             if let Some(id) = rec.msg_id {
-                widgets::caption(ui, "Msg ID");
+                widgets::caption(ui, tr!("log.msg_id"));
                 ui.label(RichText::new(id.to_string()).monospace());
             }
             if let Some(c) = &rec.correlation_id {
-                widgets::caption(ui, "Correlation");
+                widgets::caption(ui, tr!("log.correlation"));
                 ui.label(RichText::new(c).monospace());
             }
             if !rec.destination.is_empty() {
-                widgets::caption(ui, "Destination");
+                widgets::caption(ui, tr!("log.destination"));
                 ui.label(RichText::new(&rec.destination).monospace());
             }
-            widgets::caption(ui, &format!("{} bytes", rec.size));
+            widgets::caption(ui, &tr!("log.bytes", n = rec.size));
             if loaded.formatted_now {
-                widgets::caption(ui, "· formatted for view");
+                widgets::caption(ui, tr!("log.formatted_for_view"));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Copy").on_hover_text("Copies the full content").clicked() {
+                if ui.button(tr!("common.copy")).on_hover_text(tr!("log.copy_hover")).clicked() {
                     ui.ctx().copy_text(loaded.text.clone());
                 }
-                if allow_use && ui.button("Use as message").clicked() {
+                if allow_use && ui.button(tr!("log.use_as_message")).clicked() {
                     action = LogAction::UseContent(loaded.text.clone());
                 }
             });
@@ -477,15 +513,15 @@ impl MessageLog {
         if shown.len() < loaded.text.len() {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "Showing first {} KB of {:.1} MB.",
-                        shown.len() / 1024,
-                        loaded.text.len() as f64 / 1_048_576.0
+                    RichText::new(tr!(
+                        "log.showing_first",
+                        kb = shown.len() / 1024,
+                        mb = format!("{:.1}", loaded.text.len() as f64 / 1_048_576.0)
                     ))
                     .small()
                     .color(p.warn),
                 );
-                if ui.small_button("Show all").clicked() {
+                if ui.small_button(tr!("log.show_all")).clicked() {
                     *show_all = true;
                 }
             });
@@ -544,4 +580,115 @@ fn highlight_job(text: &str, query: &SearchQuery, ui: &Ui, p: &theme::Palette) -
     }
     job.append(&text[last..], 0.0, normal);
     job
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+    use eframe::egui::{Pos2, Rect};
+
+    fn rec(i: usize) -> Arc<Record> {
+        Arc::new(Record::new(solace_engine::RecordKind::Browsed, "Q".into(), format!("message {i}")))
+    }
+
+    fn frame(ctx: &egui::Context, log: &mut MessageLog, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 900.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                log.ui(ui, false);
+            });
+        });
+    }
+
+    fn at_bottom(log: &MessageLog) -> bool {
+        let (offset, max) = log.last_scroll.expect("list drawn");
+        max - offset < 1.0
+    }
+
+    fn wheel_up() -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(egui::pos2(400.0, 200.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 600.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    #[test]
+    fn auto_scroll_follows_new_rows() {
+        let ctx = egui::Context::default();
+        let mut log = MessageLog::new(egui::Id::new("t"), LogStore::memory(100_000));
+        for i in 0..20 {
+            log.push(rec(i));
+        }
+        frame(&ctx, &mut log, vec![]);
+        for i in 20..500 {
+            log.push(rec(i));
+        }
+        for _ in 0..3 {
+            frame(&ctx, &mut log, vec![]);
+        }
+        assert!(log.auto_scroll && at_bottom(&log), "follows while untouched: {:?}", log.last_scroll);
+
+        // The user scrolls up with the wheel.
+        for _ in 0..3 {
+            frame(&ctx, &mut log, wheel_up());
+        }
+        // Let egui's smooth-scroll animation of the wheel input finish.
+        for _ in 0..120 {
+            frame(&ctx, &mut log, vec![]);
+        }
+        assert!(!at_bottom(&log), "wheel moved the view up");
+        assert!(!log.auto_scroll, "a manual scroll up turns Auto scroll off (checkbox shows the real state)");
+        for i in 500..600 {
+            log.push(rec(i));
+        }
+        frame(&ctx, &mut log, vec![]);
+        assert!(!at_bottom(&log), "view stays where the user put it");
+
+        // Turning Auto scroll back on jumps to the newest row and follows again.
+        log.set_auto_scroll(true);
+        frame(&ctx, &mut log, vec![]);
+        frame(&ctx, &mut log, vec![]);
+        assert!(at_bottom(&log), "re-enabling jumps to the bottom: {:?}", log.last_scroll);
+        for i in 600..900 {
+            log.push(rec(i));
+            if i % 50 == 0 {
+                frame(&ctx, &mut log, vec![]);
+            }
+        }
+        frame(&ctx, &mut log, vec![]);
+        frame(&ctx, &mut log, vec![]);
+        assert!(log.auto_scroll && at_bottom(&log), "keeps following: {:?}", log.last_scroll);
+    }
+
+    #[test]
+    fn auto_scroll_after_search_jump_and_store_swap() {
+        let ctx = egui::Context::default();
+        let mut log = MessageLog::new(egui::Id::new("t2"), LogStore::memory(100_000));
+        for i in 0..400 {
+            log.push(rec(i));
+        }
+        frame(&ctx, &mut log, vec![]);
+        // A search jump scrolls to the match and turns following off.
+        log.scroll_to = Some(log.store.first_seq() + 10);
+        log.auto_scroll = false;
+        frame(&ctx, &mut log, vec![]);
+        assert!(!at_bottom(&log));
+        // New run in the same view (e.g. browse restarted with a new spool store).
+        log.replace_store(LogStore::memory(100_000));
+        log.set_auto_scroll(true);
+        for i in 0..300 {
+            log.push(rec(i));
+        }
+        frame(&ctx, &mut log, vec![]);
+        frame(&ctx, &mut log, vec![]);
+        assert!(at_bottom(&log), "{:?}", log.last_scroll);
+    }
 }

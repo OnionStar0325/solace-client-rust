@@ -2,7 +2,11 @@
 //! collector are appended to a JSON Lines file or a SQLite table.
 //!
 //! Collectors run on the processor thread (never the UI thread), after the
-//! exclude filter, on the body as received (before JSON formatting).
+//! exclude filter. Patterns are matched against the body as received; the
+//! stored body is the one shown in the log, i.e. pretty-printed when the
+//! "Format JSON" option is on (raw otherwise). Line breaks produced by the
+//! formatter and JSON Lines row separators use the OS line ending; bodies
+//! stored as received are kept byte for byte.
 //! Output files are opened in append mode; SQLite tables are created when
 //! missing, so data accumulates across runs.
 //!
@@ -12,6 +16,7 @@
 //! SQLite table (default `messages`):
 //! `id, received_at, received_ms, msg_id, destination, correlation_id, collector, payload`
 
+use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -22,7 +27,7 @@ use anyhow::{Context as _, Result};
 use regex::{Regex, RegexBuilder};
 use solace_core::CollectorConfig;
 
-use crate::model::{DestKind, InboundMessage};
+use crate::model::{DestKind, InboundMessage, Record};
 
 const SQLITE_BATCH: usize = 512;
 pub const DEFAULT_TABLE: &str = "messages";
@@ -116,6 +121,16 @@ impl std::fmt::Debug for Collector {
     }
 }
 
+/// Body to store for `msg`: the formatted text with OS line endings when the
+/// processor reformatted it, otherwise the body exactly as received.
+pub fn stored_body<'a>(msg: &'a InboundMessage, record: &'a Record) -> Cow<'a, str> {
+    if record.formatted && record.content != msg.payload {
+        solace_core::content::to_os_newlines(&record.content)
+    } else {
+        Cow::Borrowed(&msg.payload)
+    }
+}
+
 /// Compile and validate patterns (same flags as ExcludePatterns).
 pub fn compile_patterns(patterns: &[String]) -> Result<Vec<Regex>> {
     let patterns: Vec<&String> = patterns.iter().filter(|p| !p.trim().is_empty()).collect();
@@ -157,8 +172,9 @@ impl Collector {
         self.patterns.iter().any(|r| r.is_match(body))
     }
 
-    /// Store `msg` if it matches. Returns `true` when it matched.
-    pub fn offer(&mut self, msg: &InboundMessage) -> bool {
+    /// Store `msg` if its received body matches; `body` is what gets written
+    /// (the formatted body when Format JSON is on). Returns `true` when it matched.
+    pub fn offer(&mut self, msg: &InboundMessage, body: &str) -> bool {
         if !self.matches(&msg.payload) {
             return false;
         }
@@ -178,7 +194,7 @@ impl Collector {
             destination,
             correlation_id: msg.correlation_id.as_deref(),
             collector: &self.name,
-            payload: &msg.payload,
+            payload: body,
         };
         match self.sink.write(&row) {
             Ok(n) => {
@@ -240,7 +256,7 @@ impl Sink for JsonlSink {
             "payload": row.payload,
         });
         serde_json::to_writer(&mut self.out, &value)?;
-        self.out.write_all(b"\n")?;
+        self.out.write_all(solace_core::content::LINE_ENDING.as_bytes())?;
         Ok(1)
     }
 
@@ -342,7 +358,34 @@ impl Sink for SqliteSink {
             }
         }
         tx.commit()?;
+        // Copy the committed pages from the WAL into the main file, so the
+        // .db file alone is complete (e.g. copied while collecting).
+        // PASSIVE never blocks readers or writers of other tools.
+        checkpoint(&self.conn, "PASSIVE");
         Ok(rows.len())
+    }
+}
+
+/// Run `PRAGMA wal_checkpoint(mode)`; a busy database only delays it.
+fn checkpoint(conn: &rusqlite::Connection, mode: &str) {
+    let result: rusqlite::Result<(i64, i64, i64)> =
+        conn.query_row(&format!("PRAGMA wal_checkpoint({mode})"), [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+    match result {
+        Ok((busy, log, done)) if busy != 0 || done < log => {
+            tracing::debug!(mode, busy, log, done, "WAL checkpoint incomplete (database in use)");
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(mode, error = %e, "WAL checkpoint failed"),
+    }
+}
+
+impl Drop for SqliteSink {
+    /// Collecting stopped: write the WAL into the main file and empty it.
+    fn drop(&mut self) {
+        if let Err(e) = Sink::flush(self) {
+            tracing::warn!(error = %e, "final collector flush failed");
+        }
+        checkpoint(&self.conn, "TRUNCATE");
     }
 }
 
@@ -401,9 +444,12 @@ mod tests {
         let path = tmp("orders.jsonl");
         for run in 0..2 {
             let mut c = Collector::open(&cfg(&path, &["\"type\":\\s*\"ORDER\"", "^URGENT"])).unwrap();
-            assert!(c.offer(&msg(1, r#"{"type": "ORDER","n":1}"#)));
-            assert!(!c.offer(&msg(2, r#"{"type":"QUOTE"}"#)));
-            assert!(c.offer(&msg(3, "note\nURGENT 한글")));
+            let m = msg(1, r#"{"type": "ORDER","n":1}"#);
+            assert!(c.offer(&m, &m.payload));
+            let m = msg(2, r#"{"type":"QUOTE"}"#);
+            assert!(!c.offer(&m, &m.payload));
+            let m = msg(3, "note\nURGENT 한글");
+            assert!(c.offer(&m, &m.payload));
             assert_eq!(c.info().stats.matched.load(Ordering::Relaxed), 2, "run {run}");
         }
         let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
@@ -419,6 +465,69 @@ mod tests {
     }
 
     #[test]
+    fn matches_received_body_but_stores_the_given_body() {
+        let path = tmp("formatted.jsonl");
+        // Pattern written for the compact form: must still match.
+        let mut c = Collector::open(&cfg(&path, &[r#""type":"ORDER""#])).unwrap();
+        let m = msg(1, r#"{"type":"ORDER","n":1}"#);
+        let pretty = solace_core::content::format_json_or_keep(&m.payload);
+        assert!(c.offer(&m, &pretty));
+        drop(c);
+        let line: serde_json::Value = serde_json::from_str(std::fs::read_to_string(&path).unwrap().lines().next().unwrap()).unwrap();
+        assert_eq!(line["payload"], pretty.as_str());
+        assert!(line["payload"].as_str().unwrap().contains("\n  \"type\": \"ORDER\""));
+    }
+
+    #[test]
+    fn jsonl_rows_and_formatted_bodies_use_os_line_endings() {
+        let path = tmp("eol.jsonl");
+        let mut c = Collector::open(&cfg(&path, &["ORDER"])).unwrap();
+        // Reformatted body: OS newlines. Raw body with \n: kept as received.
+        let m1 = msg(1, r#"{"type":"ORDER"}"#);
+        let mut r1 = Record::new(crate::model::RecordKind::Browsed, String::new(), solace_core::content::format_json_or_keep(&m1.payload));
+        r1.formatted = true;
+        c.offer(&m1, &stored_body(&m1, &r1));
+        let m2 = msg(2, "ORDER\nraw line");
+        let mut r2 = Record::new(crate::model::RecordKind::Browsed, String::new(), m2.payload.clone());
+        r2.formatted = true; // formatting attempted, body not JSON: unchanged
+        c.offer(&m2, &stored_body(&m2, &r2));
+        drop(c);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let eol = solace_core::content::LINE_ENDING;
+        let rows: Vec<&str> = text.split(eol).filter(|l| !l.is_empty()).collect();
+        assert_eq!(rows.len(), 2, "rows separated by the OS line ending: {text:?}");
+        assert!(text.ends_with(eol));
+        let p1: serde_json::Value = serde_json::from_str(rows[0]).unwrap();
+        assert_eq!(p1["payload"], format!("{{{eol}  \"type\": \"ORDER\"{eol}}}"));
+        let p2: serde_json::Value = serde_json::from_str(rows[1]).unwrap();
+        assert_eq!(p2["payload"], "ORDER\nraw line", "raw body byte for byte");
+    }
+
+    /// The main .db file is complete after each flush (WAL checkpointed),
+    /// even while the collector keeps the database open.
+    #[test]
+    fn sqlite_main_file_is_complete_while_collecting() {
+        let path = tmp("wal.db");
+        let copy = tmp("wal-copy.db");
+        let mut col = Collector::open(&cfg(&path, &["x"])).unwrap();
+        for i in 0..1200u64 {
+            let m = msg(i, "x");
+            col.offer(&m, &m.payload);
+        }
+        col.flush();
+        // Copy only the main file (no -wal / -shm) while still open.
+        std::fs::copy(&path, &copy).unwrap();
+        let n: i64 = rusqlite::Connection::open(&copy)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1200, "main file alone has every flushed row");
+        drop(col);
+        let wal = path.with_extension("db-wal");
+        assert!(std::fs::metadata(&wal).map(|m| m.len() == 0).unwrap_or(true), "WAL emptied or removed on stop");
+    }
+
+    #[test]
     fn sqlite_creates_table_batches_and_appends() {
         let path = tmp("orders.db");
         let mut c = cfg(&path, &["ORDER"]);
@@ -426,7 +535,8 @@ mod tests {
         for _ in 0..2 {
             let mut col = Collector::open(&c).unwrap();
             for i in 0..1000u64 {
-                col.offer(&msg(i, if i % 2 == 0 { "ORDER 주문" } else { "other" }));
+                let m = msg(i, if i % 2 == 0 { "ORDER 주문" } else { "other" });
+                col.offer(&m, &m.payload);
             }
             drop(col); // flushes the last batch
         }

@@ -13,8 +13,11 @@ use crate::dialogs::new_tab::{NewTabAction, NewTabDialog};
 use crate::dialogs::settings::{affected_tabs, SettingsAction, SettingsDialog, TabChange};
 use crate::tab::{Mode, SessionTab, Shared};
 use crate::{fonts, theme, widgets, Options, StartMode};
+use solace_i18n::tr;
 
 const DARK_KEY: &str = "dark-mode";
+/// Chosen UI language code; empty = follow the system.
+const LANGUAGE_KEY: &str = "language";
 const TOAST_TIME: Duration = Duration::from_secs(6);
 
 struct Toast {
@@ -36,6 +39,9 @@ pub struct SolaceApp {
     next_id: u64,
     new_tab: NewTabDialog,
     dark: bool,
+    /// Language chosen in View > Language (`None` = system).
+    language: Option<String>,
+    cjk_font: bool,
     toast: Option<Toast>,
     capture: Option<Capture>,
     settings: SettingsDialog,
@@ -51,9 +57,14 @@ struct PendingSave {
 
 impl SolaceApp {
     pub fn new(cc: &eframe::CreationContext<'_>, options: Options) -> Self {
-        fonts::install(&cc.egui_ctx);
+        let cjk_font = fonts::install(&cc.egui_ctx);
         let dark = cc.storage.and_then(|s| eframe::get_value(s, DARK_KEY)).unwrap_or(true);
         theme::apply(&cc.egui_ctx, dark);
+        // --lang > saved choice > system language.
+        let saved: Option<String> =
+            cc.storage.and_then(|s| eframe::get_value::<String>(s, LANGUAGE_KEY)).filter(|c| !c.is_empty());
+        let language = options.lang.clone().or(saved);
+        apply_language(language.as_deref());
 
         let ctx = cc.egui_ctx.clone();
         let notify: Notify = Arc::new(move || ctx.request_repaint());
@@ -70,6 +81,8 @@ impl SolaceApp {
             next_id: 1,
             new_tab: NewTabDialog::default(),
             dark,
+            language,
+            cjk_font,
             toast: None,
             capture: Capture::from_env(),
             settings: SettingsDialog::default(),
@@ -77,6 +90,7 @@ impl SolaceApp {
             options,
         };
         app.reload_config();
+        app.check_font();
         // Spool runs left behind by crashed instances (live runs are touched constantly).
         let spool_base = solace_engine::spool::SpoolConfig::from_app(&app.config).base_dir;
         let removed = solace_engine::spool::cleanup_stale(&spool_base, Duration::from_secs(24 * 3600));
@@ -92,7 +106,7 @@ impl SolaceApp {
         for name in app.options.collect.clone() {
             match app.config.collector(&name) {
                 Some(c) => collect.push(c.clone()),
-                None => app.toast(format!("Collector [{name}] is not defined (Collectors)"), true),
+                None => app.toast(tr!("app.collector_undefined", name = name), true),
             }
         }
         let mode = if topics.is_some() { Mode::Browse } else { mode };
@@ -109,7 +123,7 @@ impl SolaceApp {
                         }
                     }
                 }
-                None => app.toast(format!("Alias [{alias}] is not defined"), true),
+                None => app.toast(tr!("app.alias_undefined", alias = alias), true),
             }
         }
         app.debug_open();
@@ -132,6 +146,19 @@ impl SolaceApp {
             let changes = affected_tabs(&original, &edited, &open);
             let path = self.config_path.clone().unwrap_or_default();
             self.pending_save = Some(PendingSave { path, config: edited, changes });
+        }
+    }
+
+    fn set_language(&mut self, code: Option<String>) {
+        apply_language(code.as_deref());
+        self.language = code;
+        self.check_font();
+    }
+
+    /// Hangul needs a system CJK font (egui's bundled fonts have none).
+    fn check_font(&mut self) {
+        if !self.cjk_font && solace_i18n::language().code == "ko" {
+            self.toast(tr!("app.no_cjk_font"), true);
         }
     }
 
@@ -198,28 +225,28 @@ impl SolaceApp {
         let modal = egui::Modal::new(egui::Id::new("confirm-settings")).show(ctx, |ui| {
             let p = theme::palette(ui);
             ui.set_width(460.0);
-            ui.heading("Connection settings changed");
+            ui.heading(tr!("confirm.title"));
             ui.add_space(6.0);
-            ui.label("Saving resets these open tabs:");
+            ui.label(tr!("confirm.intro"));
             for (alias, change) in &pending.changes {
                 let what = match change {
-                    TabChange::Modified(_) => "connection is closed and reopened with the new settings",
-                    TabChange::Removed => "profile deleted: the tab is closed",
+                    TabChange::Modified(_) => tr!("confirm.modified"),
+                    TabChange::Removed => tr!("confirm.removed"),
                 };
                 ui.label(RichText::new(format!("• {alias} — {what}")).color(p.warn));
             }
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Running browse / receive flows stop, logs and collectors of these tabs are cleared.")
+                RichText::new(tr!("confirm.note"))
                     .small()
                     .color(p.text_dim),
             );
             ui.separator();
             ui.horizontal(|ui| {
-                if widgets::primary(ui, "OK", true).clicked() {
+                if widgets::primary(ui, tr!("common.ok"), true).clicked() {
                     decision = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr!("common.cancel")).clicked() {
                     decision = Some(false);
                 }
             });
@@ -234,7 +261,7 @@ impl SolaceApp {
             }
             Some(false) => {
                 self.pending_save = None;
-                self.toast("Settings not saved", false);
+                self.toast(tr!("app.settings_not_saved"), false);
             }
             None => {}
         }
@@ -258,12 +285,14 @@ impl SolaceApp {
             &self.config,
         );
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
-        let mut msg = format!("Saved {}", path.display());
+        let mut msg = tr!("app.saved", path = path.display());
         if reset > 0 {
-            msg.push_str(&format!(" · {reset} tab(s) reconnected"));
+            msg.push_str(" · ");
+            msg.push_str(&tr!("app.tabs_reconnected", n = reset));
         }
         if closed > 0 {
-            msg.push_str(&format!(" · {closed} tab(s) closed"));
+            msg.push_str(" · ");
+            msg.push_str(&tr!("app.tabs_closed", n = closed));
         }
         self.toast(msg, false);
     }
@@ -289,7 +318,7 @@ impl SolaceApp {
             .clone()
             .or_else(|| paths::user_config_dir().map(|d| d.join(paths::CONNECTION_FILE)));
         let Some(path) = path else {
-            self.toast("no location to save connectioninfo.json", true);
+            self.toast(tr!("app.no_save_location"), true);
             return;
         };
         // Re-read the file so unrelated edits made outside the app are kept.
@@ -298,7 +327,7 @@ impl SolaceApp {
         change(&mut cfg);
         match cfg.save(&path) {
             Ok(()) => {
-                self.toast(format!("Saved {}", path.display()), false);
+                self.toast(tr!("app.saved", path = path.display()), false);
                 self.options.config = Some(path);
                 self.reload_config();
             }
@@ -333,48 +362,62 @@ impl SolaceApp {
 
     fn menu(&mut self, ui: &mut egui::Ui) {
         egui::menu::bar(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("New session…  (Ctrl+T)").clicked() {
+            ui.menu_button(tr!("menu.file"), |ui| {
+                if ui.button(tr!("menu.new_session")).clicked() {
                     self.new_tab.open(&self.config);
                     ui.close_menu();
                 }
-                if ui.add_enabled(!self.tabs.is_empty(), egui::Button::new("Close tab  (Ctrl+W)")).clicked() {
+                if ui.add_enabled(!self.tabs.is_empty(), egui::Button::new(tr!("menu.close_tab"))).clicked() {
                     self.close_tab(self.active);
                     ui.close_menu();
                 }
                 ui.separator();
-                let label = if self.config_path.is_some() { "Settings…" } else { "Create settings file…" };
-                if ui.button(label).on_hover_text("Create or edit connectioninfo.json").clicked() {
+                let label = if self.config_path.is_some() { tr!("menu.settings") } else { tr!("menu.create_settings") };
+                if ui.button(label).on_hover_text(tr!("menu.settings_hover")).clicked() {
                     self.settings.open(self.config_path.as_deref());
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Reload configuration").clicked() {
+                if ui.button(tr!("menu.reload")).clicked() {
                     self.reload_config();
-                    self.toast("Configuration reloaded (open tabs keep their settings)", false);
+                    self.toast(tr!("app.reloaded"), false);
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Quit").clicked() {
+                if ui.button(tr!("menu.quit")).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            ui.menu_button("View", |ui| {
-                if ui.radio(self.dark, "Dark").clicked() {
+            ui.menu_button(tr!("menu.view"), |ui| {
+                if ui.radio(self.dark, tr!("menu.dark")).clicked() {
                     self.dark = true;
                     theme::apply(ui.ctx(), true);
                     ui.close_menu();
                 }
-                if ui.radio(!self.dark, "Light").clicked() {
+                if ui.radio(!self.dark, tr!("menu.light")).clicked() {
                     self.dark = false;
                     theme::apply(ui.ctx(), false);
                     ui.close_menu();
                 }
+                ui.separator();
+                ui.menu_button(tr!("menu.language"), |ui| {
+                    let system = solace_i18n::system_language().name;
+                    if ui.radio(self.language.is_none(), tr!("menu.language_system", name = system)).clicked() {
+                        self.set_language(None);
+                        ui.close_menu();
+                    }
+                    for lang in solace_i18n::LANGUAGES {
+                        if ui.radio(self.language.as_deref() == Some(lang.code), lang.name).clicked() {
+                            self.set_language(Some(lang.code.to_string()));
+                            ui.close_menu();
+                        }
+                    }
+                });
             });
-            ui.menu_button("Help", |ui| {
+            ui.menu_button(tr!("menu.help"), |ui| {
                 ui.label(format!("Solace Client {}", env!("CARGO_PKG_VERSION")));
-                ui.label("Ctrl+T new tab · Ctrl+W close · Ctrl+Tab next tab");
-                ui.label("Ctrl+F search · Ctrl+Enter send · Alt+↑/↓ history");
+                ui.label(tr!("menu.shortcuts_tabs"));
+                ui.label(tr!("menu.shortcuts_edit"));
             });
         });
     }
@@ -398,13 +441,13 @@ impl SolaceApp {
                         if ui.add(egui::Label::new(title).sense(egui::Sense::click())).clicked() {
                             self.active = i;
                         }
-                        if ui.add(egui::Button::new(RichText::new("×").color(p.text_dim)).frame(false)).on_hover_text("Close tab").clicked() {
+                        if ui.add(egui::Button::new(RichText::new("×").color(p.text_dim)).frame(false)).on_hover_text(tr!("app.close_tab")).clicked() {
                             close = Some(i);
                         }
                     });
                 });
             }
-            if ui.button("+").on_hover_text("New session (Ctrl+T)").clicked() {
+            if ui.button("+").on_hover_text(tr!("app.new_tab")).clicked() {
                 self.new_tab.open(&self.config);
             }
         });
@@ -418,10 +461,10 @@ impl SolaceApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&self.backend).small().color(p.text_dim));
             ui.separator();
-            let cfg = self.config_path.as_ref().map(|c| c.display().to_string()).unwrap_or_else(|| "no connectioninfo.json".into());
+            let cfg = self.config_path.as_ref().map(|c| c.display().to_string()).unwrap_or_else(|| tr!("app.no_config").into());
             ui.label(RichText::new(cfg).small().color(p.text_dim));
             ui.separator();
-            ui.label(RichText::new(format!("{} tab(s)", self.tabs.len())).small().color(p.text_dim));
+            ui.label(RichText::new(tr!("app.tab_count", n = self.tabs.len())).small().color(p.text_dim));
             if let Some(t) = &self.toast {
                 if t.at.elapsed() < TOAST_TIME {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -438,32 +481,32 @@ impl SolaceApp {
         let p = theme::palette(ui);
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.22);
-            ui.label(RichText::new("No open session").heading().color(p.text));
-            ui.label(RichText::new("Each tab is one connection with its own Send / Receive and Browse modes.").color(p.text_dim));
+            ui.label(RichText::new(tr!("welcome.title")).heading().color(p.text));
+            ui.label(RichText::new(tr!("welcome.hint")).color(p.text_dim));
             ui.add_space(12.0);
             let profiles: Vec<ConnectionInfo> = self.config.connections.clone();
             for info in profiles {
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - theme::LIST_HEADER_W).max(0.0) / 2.0);
-                    if widgets::primary(ui, &format!("Connect {}", info.alias), true).clicked() {
+                    if widgets::primary(ui, &tr!("welcome.connect", alias = info.alias), true).clicked() {
                         self.open_tab(info.clone(), Mode::Exchange);
                     }
-                    if ui.button("Browse").clicked() {
+                    if ui.button(tr!("mode.browse")).clicked() {
                         self.open_tab(info.clone(), Mode::Browse);
                     }
                     ui.label(RichText::new(&info.host_name).small().color(p.text_dim));
                 });
             }
             ui.add_space(8.0);
-            if ui.button("New session…").clicked() {
+            if ui.button(tr!("welcome.new_session")).clicked() {
                 self.new_tab.open(&self.config);
             }
             if self.config_path.is_none() {
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(format!(
-                        "connectioninfo.json not found. Put it in the working directory, next to the executable, or in {}",
-                        paths::user_config_dir().map(|p| p.display().to_string()).unwrap_or_default()
+                    RichText::new(tr!(
+                        "welcome.no_config",
+                        dir = paths::user_config_dir().map(|p| p.display().to_string()).unwrap_or_default()
                     ))
                     .small()
                     .color(p.warn),
@@ -529,7 +572,20 @@ impl eframe::App for SolaceApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, DARK_KEY, &self.dark);
+        eframe::set_value(storage, LANGUAGE_KEY, &self.language.clone().unwrap_or_default());
     }
+}
+
+/// Switch the UI language: `code`, or the system language for `None`.
+fn apply_language(code: Option<&str>) {
+    let ok = code.is_some_and(solace_i18n::set_language);
+    if !ok {
+        if let Some(c) = code {
+            tracing::warn!(language = c, "unknown language, using the system language");
+        }
+        solace_i18n::set_language(solace_i18n::system_language().code);
+    }
+    tracing::info!(language = solace_i18n::language().code, "UI language");
 }
 
 /// Apply settings changes to open tabs: a tab whose profile changed is

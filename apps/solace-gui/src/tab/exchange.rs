@@ -10,10 +10,11 @@ use solace_engine::{
     DestKind, Destination, FlowKind, FlowSource, FlowState, PayloadEncoding, ReplySpec, RequestSpec, SendSpec, SessionHandle,
 };
 
-use super::{Shared, ViewAction};
+use super::{dest_label, Shared, ViewAction};
 use crate::dialogs::queue_list::QueueTarget;
 use crate::message_log::{LogAction, LogStore, MessageLog};
 use crate::{theme, widgets};
+use solace_i18n::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SendMode {
@@ -74,7 +75,7 @@ impl ExchangeView {
 
     pub fn on_flow(&mut self, state: FlowState, queue: String) {
         if let FlowState::Failed(why) = &state {
-            self.log.push(std::sync::Arc::new(solace_engine::Record::error(format!("Receive {queue}: {why}"))));
+            self.log.push(std::sync::Arc::new(solace_engine::Record::error(tr!("exchange.receive_failed", queue = queue, why = why))));
         }
         self.consume_state = state;
     }
@@ -118,7 +119,7 @@ impl ExchangeView {
             }),
         };
         self.pending = Some(ticket);
-        self.log.auto_scroll = true;
+        self.log.set_auto_scroll(true);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, handle: &SessionHandle, shared: &Shared<'_>, connected: bool) -> ViewAction {
@@ -126,45 +127,45 @@ impl ExchangeView {
         let p = theme::palette(ui);
 
         widgets::toolbar(ui, |ui| {
-            widgets::segmented(ui, &mut self.dest_kind, &[(DestKind::Queue, "Queue"), (DestKind::Topic, "Topic")]);
-            ui.add(egui::TextEdit::singleline(&mut self.dest).desired_width(theme::FIELD_W).hint_text("destination"));
-            if ui.button("…").on_hover_text("Pick a queue (SEMP)").clicked() {
+            widgets::segmented(ui, &mut self.dest_kind, &[(DestKind::Queue, dest_label(DestKind::Queue)), (DestKind::Topic, dest_label(DestKind::Topic))]);
+            ui.add(egui::TextEdit::singleline(&mut self.dest).desired_width(theme::FIELD_W).hint_text(tr!("exchange.destination_hint")));
+            if ui.button("…").on_hover_text(tr!("common.pick_queue")).clicked() {
                 action = ViewAction::PickQueue(QueueTarget::SendDestination);
             }
             ui.separator();
-            widgets::segmented(ui, &mut self.send_mode, &[(SendMode::Publish, "Publish"), (SendMode::Request, "Request")]);
-            ui.add_enabled(self.send_mode == SendMode::Publish, egui::Checkbox::new(&mut self.persistent, "Persistent"));
+            widgets::segmented(ui, &mut self.send_mode, &[(SendMode::Publish, tr!("exchange.publish")), (SendMode::Request, tr!("exchange.request"))]);
+            ui.add_enabled(self.send_mode == SendMode::Publish, egui::Checkbox::new(&mut self.persistent, tr!("exchange.persistent")));
             egui::ComboBox::from_id_salt(self.id.with("encoding"))
-                .selected_text(self.encoding.label())
+                .selected_text(encoding_label(self.encoding))
                 .show_ui(ui, |ui| {
                     for e in [PayloadEncoding::SdtStream, PayloadEncoding::Binary] {
-                        ui.selectable_value(&mut self.encoding, e, e.label());
+                        ui.selectable_value(&mut self.encoding, e, encoding_label(e));
                     }
                 });
         });
         widgets::toolbar(ui, |ui| {
             let publish = self.send_mode == SendMode::Publish;
-            ui.add_enabled(publish, egui::Checkbox::new(&mut self.listen_reply, "Listen reply"));
+            ui.add_enabled(publish, egui::Checkbox::new(&mut self.listen_reply, tr!("exchange.listen_reply")));
             let reply_on = publish && self.listen_reply;
             ui.add_enabled_ui(reply_on, |ui| {
-                widgets::segmented(ui, &mut self.reply_kind, &[(DestKind::Queue, "Queue"), (DestKind::Topic, "Topic")]);
+                widgets::segmented(ui, &mut self.reply_kind, &[(DestKind::Queue, dest_label(DestKind::Queue)), (DestKind::Topic, dest_label(DestKind::Topic))]);
             });
-            let hint = if self.reply_kind == DestKind::Queue { "reply queue" } else { "reply topic" };
+            let hint = if self.reply_kind == DestKind::Queue { tr!("exchange.reply_queue_hint") } else { tr!("exchange.reply_topic_hint") };
             ui.add_enabled(reply_on, egui::TextEdit::singleline(&mut self.reply_queue).desired_width(theme::FIELD_W_SHORT).hint_text(hint))
-                .on_hover_text("Sent as reply-to; the reply is matched by correlation id (topic: temporary subscription)");
+                .on_hover_text(tr!("exchange.reply_hover"));
             ui.separator();
             let running = matches!(self.consume_state, FlowState::Running | FlowState::Starting | FlowState::Paused);
-            widgets::caption(ui, "Receive");
+            widgets::caption(ui, tr!("exchange.receive"));
             ui.add_enabled_ui(!running, |ui| {
-                widgets::segmented(ui, &mut self.recv_kind, &[(DestKind::Queue, "Queue"), (DestKind::Topic, "Topic")]);
+                widgets::segmented(ui, &mut self.recv_kind, &[(DestKind::Queue, dest_label(DestKind::Queue)), (DestKind::Topic, dest_label(DestKind::Topic))]);
             });
             let source = match self.recv_kind {
                 DestKind::Queue => {
                     ui.add_enabled(
                         !running,
-                        egui::TextEdit::singleline(&mut self.consume_queue).desired_width(theme::FIELD_W_SHORT).hint_text("queue"),
+                        egui::TextEdit::singleline(&mut self.consume_queue).desired_width(theme::FIELD_W_SHORT).hint_text(tr!("exchange.queue_hint")),
                     );
-                    if ui.add_enabled(!running, egui::Button::new("…")).on_hover_text("Pick a queue (SEMP)").clicked() {
+                    if ui.add_enabled(!running, egui::Button::new("…")).on_hover_text(tr!("common.pick_queue")).clicked() {
                         action = ViewAction::PickQueue(QueueTarget::ConsumeQueue);
                     }
                     FlowSource::Queue(self.consume_queue.trim().to_string())
@@ -174,20 +175,20 @@ impl ExchangeView {
                         !running,
                         egui::TextEdit::singleline(&mut self.recv_topics)
                             .desired_width(theme::FIELD_W_SHORT + 60.0)
-                            .hint_text("topics, e.g. orders/>, alerts/*"),
+                            .hint_text(tr!("exchange.topics_hint")),
                     )
-                    .on_hover_text("Comma separated; wildcards * (one level / prefix) and > (remaining levels)");
+                    .on_hover_text(tr!("exchange.topics_hover"));
                     FlowSource::topics_from(&self.recv_topics)
                 }
             };
             if running {
-                if ui.button("Stop").clicked() {
+                if ui.button(tr!("common.stop")).clicked() {
                     handle.stop_flow(FlowKind::Consume);
                 }
-            } else if widgets::button(ui, "Start", connected && !source.is_empty())
+            } else if widgets::button(ui, tr!("common.start"), connected && !source.is_empty())
                 .on_hover_text(match self.recv_kind {
-                    DestKind::Queue => "Consumed messages are removed from the queue",
-                    DestKind::Topic => "Subscribes to the topics (direct messages)",
+                    DestKind::Queue => tr!("exchange.start_queue_hover"),
+                    DestKind::Topic => tr!("exchange.start_topic_hover"),
                 })
                 .clicked()
             {
@@ -218,30 +219,32 @@ impl ExchangeView {
         let mut do_send = false;
 
         ui.horizontal(|ui| {
-            if widgets::primary(ui, "Send", can_send).on_hover_text("Ctrl+Enter").clicked() {
+            if widgets::primary(ui, tr!("exchange.send"), can_send).on_hover_text("Ctrl+Enter").clicked() {
                 do_send = true;
             }
             if self.pending.is_some() {
                 ui.spinner();
             }
-            if widgets::button(ui, "Format JSON", !self.editor.is_empty()).clicked() {
+            if widgets::button(ui, tr!("common.format_json"), !self.editor.is_empty()).clicked() {
                 if let Some(pretty) = content::pretty_json(&self.editor) {
                     self.editor = pretty;
                 }
             }
-            if widgets::button(ui, "Remove escapes", !self.editor.is_empty()).clicked() {
+            if widgets::button(ui, tr!("exchange.remove_escapes"), !self.editor.is_empty()).clicked() {
                 self.editor = content::remove_escapes(&self.editor);
             }
-            if widgets::button(ui, "Clear", !self.editor.is_empty()).clicked() {
+            if widgets::button(ui, tr!("common.clear"), !self.editor.is_empty()).clicked() {
                 self.editor.clear();
             }
             ui.separator();
-            let mut hint = format!("history {} (Alt+↑/↓)", self.history.len());
+            let mut hint = tr!("exchange.history", n = self.history.len());
             if !shared.aliases.is_empty() {
-                hint.push_str(&format!(" · {} aliases (word + Space)", shared.aliases.items().len()));
+                hint.push_str(" · ");
+                hint.push_str(&tr!("exchange.aliases", n = shared.aliases.items().len()));
             }
             if let Some(tk) = self.time_key.as_deref().filter(|t| !t.is_empty()) {
-                hint.push_str(&format!(" · ${{{tk}}} = time key"));
+                hint.push_str(" · ");
+                hint.push_str(&tr!("exchange.time_key", key = tk));
             }
             ui.label(RichText::new(hint).small().color(p.text_dim));
         });
@@ -283,7 +286,7 @@ impl ExchangeView {
                 .code_editor()
                 .desired_width(f32::INFINITY)
                 .desired_rows(10)
-                .hint_text("Message body. ${TimeKey}, $[1,2,3] and aliases are expanded on send / typing.")
+                .hint_text(tr!("exchange.editor_hint"))
                 .show(ui);
             if alias_trigger && output.response.changed() {
                 if let Some(range) = output.cursor_range {
@@ -304,12 +307,19 @@ impl ExchangeView {
     }
 }
 
-pub fn flow_label(state: &FlowState) -> &str {
+pub fn flow_label(state: &FlowState) -> &'static str {
     match state {
-        FlowState::Idle => "Idle",
-        FlowState::Starting => "Starting",
-        FlowState::Running => "Running",
-        FlowState::Paused => "Paused",
-        FlowState::Failed(_) => "Failed",
+        FlowState::Idle => tr!("flow.idle"),
+        FlowState::Starting => tr!("flow.starting"),
+        FlowState::Running => tr!("flow.running"),
+        FlowState::Paused => tr!("flow.paused"),
+        FlowState::Failed(_) => tr!("flow.failed"),
+    }
+}
+
+fn encoding_label(e: PayloadEncoding) -> &'static str {
+    match e {
+        PayloadEncoding::SdtStream => tr!("encoding.sdt_stream"),
+        PayloadEncoding::Binary => tr!("encoding.binary"),
     }
 }

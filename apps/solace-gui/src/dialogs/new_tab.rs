@@ -5,6 +5,7 @@ use solace_core::{AppConfig, ConnectionInfo};
 
 use crate::tab::Mode;
 use crate::{theme, widgets};
+use solace_i18n::tr;
 
 pub enum NewTabAction {
     None,
@@ -44,7 +45,8 @@ impl NewTabDialog {
         }
         let mut action = NewTabAction::None;
         let mut open = self.open;
-        egui::Window::new("New session")
+        egui::Window::new(tr!("new_tab.title"))
+            .id(egui::Id::new("new-session-dialog"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -52,8 +54,8 @@ impl NewTabDialog {
             .show(ctx, |ui| {
                 let p = theme::palette(ui);
                 ui.horizontal(|ui| {
-                    widgets::caption(ui, "Profile");
-                    let current = config.connections.get(self.profile).map(|c| c.alias.clone()).unwrap_or_else(|| "(new)".into());
+                    widgets::caption(ui, tr!("field.profile"));
+                    let current = config.connections.get(self.profile).map(|c| c.alias.clone()).unwrap_or_else(|| tr!("new_tab.new_profile").into());
                     egui::ComboBox::from_id_salt("new-tab-profile").selected_text(current).show_ui(ui, |ui| {
                         for (i, c) in config.connections.iter().enumerate() {
                             if ui.selectable_label(i == self.profile, &c.alias).clicked() {
@@ -70,23 +72,23 @@ impl NewTabDialog {
                         ui.add(egui::TextEdit::singleline(v).desired_width(w).hint_text(hint));
                         ui.end_row();
                     };
-                    row(ui, "Alias", &mut self.draft.alias, "tab title / CLI -a value");
-                    row(ui, "Host", &mut self.draft.host_name, "tcp://host:55555");
-                    row(ui, "VPN", &mut self.draft.vpn_name, "default");
-                    row(ui, "User", &mut self.draft.user_name, "");
-                    widgets::caption(ui, "Password");
+                    row(ui, tr!("field.alias"), &mut self.draft.alias, tr!("hint.alias"));
+                    row(ui, tr!("field.host"), &mut self.draft.host_name, "tcp://host:55555");
+                    row(ui, tr!("field.vpn"), &mut self.draft.vpn_name, "default");
+                    row(ui, tr!("field.user"), &mut self.draft.user_name, "");
+                    widgets::caption(ui, tr!("field.password"));
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut self.draft.password).password(!self.show_password).desired_width(w - 60.0));
-                        ui.checkbox(&mut self.show_password, "show");
+                        ui.checkbox(&mut self.show_password, tr!("common.show"));
                     });
                     ui.end_row();
-                    row(ui, "Queue", &mut self.draft.queue_name, "default send / browse queue");
-                    row(ui, "Reply queue", &mut self.draft.reply_queue_name, "used by Listen reply");
-                    row(ui, "SEMP host", &mut self.draft.semp_host_name, "http://host:8080");
+                    row(ui, tr!("field.queue"), &mut self.draft.queue_name, tr!("hint.queue"));
+                    row(ui, tr!("field.reply_queue"), &mut self.draft.reply_queue_name, tr!("hint.reply_queue"));
+                    row(ui, tr!("field.semp_host"), &mut self.draft.semp_host_name, "http://host:8080");
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    widgets::caption(ui, "Start in");
+                    widgets::caption(ui, tr!("new_tab.start_in"));
                     widgets::segmented(ui, &mut self.mode, &[(Mode::Exchange, Mode::Exchange.label()), (Mode::Browse, Mode::Browse.label())]);
                 });
                 let invalid = self.draft.validate().err();
@@ -95,11 +97,11 @@ impl NewTabDialog {
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if widgets::primary(ui, "Connect", invalid.is_none()).clicked() {
+                    if widgets::primary(ui, tr!("new_tab.connect"), invalid.is_none()).clicked() {
                         action = NewTabAction::Connect(self.draft.clone(), self.mode);
                     }
-                    if widgets::button(ui, "Save profile", !self.draft.alias.trim().is_empty())
-                        .on_hover_text("Write this profile to connectioninfo.json")
+                    if widgets::button(ui, tr!("new_tab.save_profile"), !self.draft.alias.trim().is_empty())
+                        .on_hover_text(tr!("new_tab.save_profile_hover"))
                         .clicked()
                     {
                         action = NewTabAction::Save(self.draft.clone());

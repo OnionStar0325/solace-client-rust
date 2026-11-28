@@ -5,6 +5,7 @@ use solace_core::CollectorConfig;
 use solace_engine::collect::{compile_patterns, CollectFormat, DEFAULT_TABLE};
 
 use crate::{theme, widgets};
+use solace_i18n::tr;
 
 pub enum CollectAction {
     None,
@@ -75,11 +76,11 @@ impl CollectDialog {
     /// Error text when the draft cannot be used.
     fn validate(cfg: &CollectorConfig) -> Result<CollectFormat, String> {
         if cfg.name.is_empty() {
-            return Err("name is empty".into());
+            return Err(tr!("collect.name_empty").into());
         }
         compile_patterns(&cfg.patterns).map_err(|e| format!("{e:#}"))?;
         if cfg.output.is_empty() {
-            return Err("output file is empty".into());
+            return Err(tr!("collect.output_empty").into());
         }
         CollectFormat::resolve(cfg).map_err(|e| format!("{e:#}"))
     }
@@ -90,7 +91,7 @@ impl CollectDialog {
         }
         let mut action = CollectAction::None;
         let mut open = self.open;
-        egui::Window::new(format!("Collect — {title}"))
+        egui::Window::new(tr!("collect.title", title = title))
             .id(self.id)
             .open(&mut open)
             .collapsible(false)
@@ -98,18 +99,15 @@ impl CollectDialog {
             .show(ctx, |ui| {
                 let p = theme::palette(ui);
                 ui.label(
-                    RichText::new(
-                        "Browsed messages whose body matches any pattern (regex, one per line) are appended to the \
-                         output file. Applied after Exclude, on the body as received.",
-                    )
+                    RichText::new(tr!("collect.intro"))
                     .small()
                     .color(p.text_dim),
                 );
                 ui.add_space(4.0);
                 if !presets.is_empty() {
                     ui.horizontal(|ui| {
-                        widgets::caption(ui, "Preset");
-                        egui::ComboBox::from_id_salt(self.id.with("preset")).selected_text("load…").show_ui(ui, |ui| {
+                        widgets::caption(ui, tr!("collect.preset"));
+                        egui::ComboBox::from_id_salt(self.id.with("preset")).selected_text(tr!("collect.load")).show_ui(ui, |ui| {
                             for c in presets {
                                 if ui.selectable_label(false, &c.name).clicked() {
                                     self.load(c);
@@ -119,10 +117,10 @@ impl CollectDialog {
                     });
                 }
                 egui::Grid::new(self.id.with("grid")).num_columns(2).spacing([theme::GAP, theme::ROW_PAD]).show(ui, |ui| {
-                    widgets::caption(ui, "Name");
+                    widgets::caption(ui, tr!("field.name"));
                     ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(theme::FIELD_W));
                     ui.end_row();
-                    widgets::caption(ui, "Patterns");
+                    widgets::caption(ui, tr!("field.patterns"));
                     ui.add(
                         egui::TextEdit::multiline(&mut self.patterns)
                             .code_editor()
@@ -131,26 +129,26 @@ impl CollectDialog {
                             .hint_text("\"type\":\\s*\"ORDER\"\n^URGENT"),
                     );
                     ui.end_row();
-                    widgets::caption(ui, "Output");
+                    widgets::caption(ui, tr!("field.output"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.output)
                             .desired_width(400.0)
-                            .hint_text("C:/data/orders.db  or  /data/orders.jsonl"),
+                            .hint_text(tr!("collect.output_hint")),
                     )
-                    .on_hover_text("Appended across runs. .db/.sqlite/.sqlite3 = SQLite, otherwise JSON Lines");
+                    .on_hover_text(tr!("collect.output_hover"));
                     ui.end_row();
-                    widgets::caption(ui, "Format");
+                    widgets::caption(ui, tr!("field.format"));
                     ui.horizontal(|ui| {
                         widgets::segmented(
                             ui,
                             &mut self.format,
-                            &[(FormatChoice::Auto, "Auto"), (FormatChoice::Jsonl, "JSONL"), (FormatChoice::Sqlite, "SQLite")],
+                            &[(FormatChoice::Auto, tr!("collect.auto")), (FormatChoice::Jsonl, "JSONL"), (FormatChoice::Sqlite, "SQLite")],
                         );
                     });
                     ui.end_row();
                     let draft = self.draft();
                     if CollectFormat::resolve(&draft).ok() == Some(CollectFormat::Sqlite) {
-                        widgets::caption(ui, "Table");
+                        widgets::caption(ui, tr!("field.table"));
                         ui.add(egui::TextEdit::singleline(&mut self.table).desired_width(theme::FIELD_W_SHORT));
                         ui.end_row();
                     }
@@ -163,14 +161,14 @@ impl CollectDialog {
                 };
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if widgets::primary(ui, if active { "Apply (replace)" } else { "Start collecting" }, check.is_ok()).clicked() {
+                    if widgets::primary(ui, if active { tr!("collect.apply_replace") } else { tr!("collect.start") }, check.is_ok()).clicked() {
                         action = CollectAction::Apply(draft.clone());
                     }
-                    if widgets::button(ui, "Stop collecting", active).clicked() {
+                    if widgets::button(ui, tr!("collect.stop"), active).clicked() {
                         action = CollectAction::Disable;
                     }
-                    if widgets::button(ui, "Save preset", check.is_ok())
-                        .on_hover_text("Write this filter to connectioninfo.json (Collectors)")
+                    if widgets::button(ui, tr!("collect.save_preset"), check.is_ok())
+                        .on_hover_text(tr!("collect.save_preset_hover"))
                         .clicked()
                     {
                         action = CollectAction::SavePreset(draft.clone());

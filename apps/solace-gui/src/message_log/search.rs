@@ -77,7 +77,7 @@ pub fn start(plan: SearchPlan, query: SearchQuery, ctx: egui::Context) -> Search
                     send(SearchMsg::Hits(std::mem::take(&mut hits)));
                     let base = done;
                     let Some(files) = plan.files.as_ref() else {
-                        send(SearchMsg::Error("spool not available".into()));
+                        send(SearchMsg::Error(solace_i18n::tr!("log.spool_unavailable").into()));
                         return;
                     };
                     let result = spool::scan(files, &targets, &query, &stop, &mut |batch, scanned| {
@@ -85,7 +85,7 @@ pub fn start(plan: SearchPlan, query: SearchQuery, ctx: egui::Context) -> Search
                         send(SearchMsg::Progress { done: base + scanned });
                     });
                     if let Err(e) = result {
-                        send(SearchMsg::Error(format!("spool search failed: {e}")));
+                        send(SearchMsg::Error(solace_i18n::tr!("log.spool_search_failed", error = e)));
                         return;
                     }
                     done = base + targets.len();

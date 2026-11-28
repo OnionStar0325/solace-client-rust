@@ -170,8 +170,10 @@ fn stream(
                 let record = processor.process(kind, &msg, &settings, &stats);
                 if let Some(record) = &record {
                     // Collect before acking: a consumed message is stored first.
+                    // Store what is printed: formatted unless --raw.
+                    let body = solace_engine::collect::stored_body(&msg, record);
                     for c in &mut collectors {
-                        c.offer(&msg);
+                        c.offer(&msg, &body);
                     }
                     print_record(&mut out, args.output, &msg, record)?;
                     out.flush()?;
