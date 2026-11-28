@@ -45,6 +45,13 @@ pub fn log_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("logs"))
 }
 
+/// Default directory for browse spool files.
+pub fn spool_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .map(|d| d.join(APP_DIR_NAME).join("spool"))
+        .unwrap_or_else(|| PathBuf::from("spool"))
+}
+
 /// Resolve `explicit` if given, otherwise search `file_name` in [`search_dirs`].
 pub fn resolve(explicit: Option<&Path>, file_name: &str) -> Option<PathBuf> {
     if let Some(p) = explicit {

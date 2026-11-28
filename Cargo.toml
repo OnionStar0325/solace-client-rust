@@ -22,6 +22,8 @@ solclient = { path = "crates/solclient" }
 solace-semp = { path = "crates/solace-semp" }
 solace-engine = { path = "crates/solace-engine" }
 
+aho-corasick = "1"
+memchr = "2"
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

@@ -72,4 +72,45 @@ UI 스레드 ──cmd(unbounded)──▶ control 스레드 ── flows(open/p
 - `ExcludePatterns` 상속 조건의 연산자 우선순위 오류(전역 패턴이 없으면 예외) 수정.
 - `IndecatedList.Clear()` 후 인덱스 -1 상태에서 `Current` 접근 시 예외 → `History` 로 대체.
 - Consume 모드는 exclude 기본값 off: ack 로 삭제된 메시지가 화면에서 조용히 사라지지 않도록.
+- Browse 는 브로커 브라우저 flow 의 윈도우가 메시지마다 줄어들어 255건 이후 멈추던 문제를 수정했습니다.
+  처리된 메시지 128건마다 `solClient_flow_start` 로 윈도우를 다시 열고(ack 는 하지 않으므로 메시지는 큐에 남음),
+  사용자가 Pause 한 동안에는 다시 열지 않습니다. 컨슈머는 같은 경로에서 처리 후 ack 합니다(`FlowHandle::processed`).
 - 메시지 전송 실패 문자열이 `"$\"Sending failed...\""` 그대로 출력되던 문제 → 실제 오류 코드·서브코드·설명 표시.
+
+## 6. Browse 스풀 (파일 + 최신 구간 메모리)
+
+```
+flow 콜백 ──raw──▶ processor: exclude ─▶ (Format JSON 이면 포맷, FORMATTED 표시) ─▶ SpoolWriter.append
+                                                         │ 256건 또는 100 ms 마다 flush
+                                                         ▼
+UI ◀── Spooled{ [SpoolEntry(40 B) + Arc<Record>] } ── 이벤트 (배치)
+         LogStore: 전체 인덱스 + hot window(MaxRecords, HotMaxMB) / 오래된 행은 파일에서 512 B 읽어 미리보기
+         상세: 워커가 읽기 + (FORMATTED 아니면) 포맷, 256 KB 까지 그림
+         검색: 워커가 hot 은 메모리, 나머지는 세그먼트 순차 스캔 (취소·진행률)
+```
+
+- 레코드 형식: 32 바이트 헤더(magic `SPL1`, flags, kind, msg_id, time, 길이들) + destination + correlation + body.
+  flags: `FORMATTED`(1), `HAS_MSG_ID`(2), `HAS_CORRELATION`(4).
+- 실행별 디렉터리, 세그먼트 롤링, 디스크 예산 초과 시 오래된 세그먼트 삭제 + UI 에 `SpoolEvicted` 통지.
+- 검색 매처: ASCII 글자가 없는 검색어는 SIMD `memmem`, 글자 없는 3 바이트 이상 구간이 있으면 그 구간을 `memmem` 으로 찾은 뒤
+  대소문자 무시 검증, 그 외 Aho-Corasick. 레코드별 소문자 사본이 없어 메모리가 절반으로 줄었습니다.
+
+### 측정 (Ryzen 5 5600G, release, headless egui CPU 시간, 스풀은 OS 캐시 상태)
+
+`cargo test --release -p solace-gui -- --ignored --nocapture --test-threads=1 perf_`
+
+| 시나리오 | 수집 µs/msg (MB/s) | 상주 메모리 | 목록 프레임 (최신/오래된 행) | 상세 로드 / 프레임 | 검색 (적중 / 미적중) | RSS |
+|---|---|---|---|---|---|---|
+| 메모리 1 KB × 5만, Format on | 12.7 (80) | 5만 건 | 0.07 / 0.07 ms | 0.9 / 0.08 ms | 11 / 9 ms | 168 MB |
+| 스풀 1 KB × 5만, Format on | 13.3 (77) | hot 9 MB | 0.07 / 0.08 ms | 1.0 / 0.09 ms | 19 / 17 ms | 58 MB |
+| 스풀 1 KB × 5만, Format off | 2.6 (399) | hot 7 MB | 0.08 / 0.09 ms | 0.9 / 0.10 ms | 13 / 11 ms | 53 MB |
+| 메모리 256 KB × 1천, on | 2235 (112) | 1천 건 | 0.07 / 0.07 ms | 29 / 0.30 ms | 16 / 14 ms | 472 MB |
+| 스풀 256 KB × 1천, on | 2381 (105) | hot 256 MB | 0.07 / 0.08 ms | 28 / 0.30 ms | 31 / 29 ms | 368 MB |
+| 스풀 256 KB × 1천, off | 166 (1510) | hot 250 MB | 0.07 / 0.07 ms | 31 / 0.38 ms | 11 / 9 ms | 342 MB |
+| 스풀 1 MB × 200, off | 678 (1476) | hot 200 MB | 0.07 / 0.07 ms | 31 / 0.29 ms | 10 / 8 ms | 295 MB |
+| 스풀 1 KB × 100만 (1.5 GB), on | 13.4 (76) | hot 9 MB | 0.07 / 0.08 ms | 1.0 / 0.12 ms | 289 / 291 ms | 111 MB |
+
+- 상세 보기: 이전에는 1 MB 메시지 선택 시 UI 스레드에서 첫 프레임 185 ms, 이후 6.2 ms. 지금은 워커에서 로드(약 30 ms, UI 비차단),
+  프레임 0.2~0.4 ms.
+- 수집: Format on 에서는 JSON 포맷이 대부분(약 80~110 MB/s). Format off 면 400 MB/s~1.5 GB/s 로 쓰기가 병목이 아닙니다.
+- 메모리 모드 1 KB × 5만은 RSS 168 MB, 같은 양을 스풀로 받으면 58 MB. 100만 건(1.5 GB)도 111 MB.

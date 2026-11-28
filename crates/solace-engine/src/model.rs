@@ -211,10 +211,32 @@ impl RecordKind {
             RecordKind::Error => "ERROR",
         }
     }
+
+    /// Stable on-disk code (spool files).
+    pub fn code(self) -> u8 {
+        match self {
+            RecordKind::Sent => 1,
+            RecordKind::Reply => 2,
+            RecordKind::Received => 3,
+            RecordKind::Browsed => 4,
+            RecordKind::Info => 5,
+            RecordKind::Error => 6,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Self {
+        match code {
+            1 => RecordKind::Sent,
+            2 => RecordKind::Reply,
+            3 => RecordKind::Received,
+            5 => RecordKind::Info,
+            6 => RecordKind::Error,
+            _ => RecordKind::Browsed,
+        }
+    }
 }
 
-/// Display-ready log entry. Built off the UI thread (formatting, preview and
-/// lower-cased search key are computed once at ingest).
+/// Log entry. Built off the UI thread; the preview is computed once at ingest.
 #[derive(Debug, Clone)]
 pub struct Record {
     pub kind: RecordKind,
@@ -224,16 +246,18 @@ pub struct Record {
     pub destination: String,
     pub content: String,
     pub preview: String,
-    pub search_key: String,
+    /// `true` when JSON formatting was already applied (or attempted) at
+    /// ingest, so the viewer must not format again.
+    pub formatted: bool,
+    /// Size of the original payload in bytes.
     pub size: usize,
 }
 
-const PREVIEW_CHARS: usize = 160;
+pub const PREVIEW_CHARS: usize = 160;
 
 impl Record {
     pub fn new(kind: RecordKind, destination: String, content: String) -> Self {
         let preview = solace_core::content::preview(&content, PREVIEW_CHARS);
-        let search_key = content.to_lowercase();
         Self {
             kind,
             time: Local::now(),
@@ -243,7 +267,7 @@ impl Record {
             size: content.len(),
             content,
             preview,
-            search_key,
+            formatted: false,
         }
     }
 
@@ -256,7 +280,7 @@ impl Record {
     }
 
     /// Build from an inbound message; `content` is the (possibly formatted) body.
-    pub fn from_inbound(kind: RecordKind, msg: &InboundMessage, content: String) -> Self {
+    pub fn from_inbound(kind: RecordKind, msg: &InboundMessage, content: String, formatted: bool) -> Self {
         let mut r = Self::new(
             kind,
             msg.destination.as_ref().map(|d| d.name.clone()).unwrap_or_default(),
@@ -266,6 +290,16 @@ impl Record {
         r.msg_id = msg.msg_id;
         r.correlation_id = msg.correlation_id.clone();
         r.size = msg.payload.len();
+        r.formatted = formatted;
         r
+    }
+
+    /// Approximate heap footprint (for memory budgets).
+    pub fn heap_bytes(&self) -> usize {
+        self.content.len()
+            + self.preview.len()
+            + self.destination.len()
+            + self.correlation_id.as_ref().map_or(0, String::len)
+            + std::mem::size_of::<Self>()
     }
 }

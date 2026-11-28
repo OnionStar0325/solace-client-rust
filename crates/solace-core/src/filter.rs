@@ -1,5 +1,9 @@
 //! Exclude patterns (drop matching messages) and search queries.
 
+use std::ops::Range;
+use std::sync::Arc;
+
+use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use anyhow::{Context as _, Result};
 use regex::{Regex, RegexBuilder};
 
@@ -49,29 +53,123 @@ impl ExcludeFilter {
     }
 }
 
-/// Case-insensitive substring search. The haystack is expected to be
-/// lower-cased once at ingest time (see `Record::search_key`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Substring search, ASCII case-insensitive, run directly on the original
+/// bytes (no lower-cased copy per record). Non-ASCII text such as Hangul has
+/// no case and matches exactly.
+///
+/// Strategy (chosen once per query, measured on ~300 MB of JSON):
+/// * needle without ASCII letters: exact SIMD `memmem`;
+/// * needle with a letter-free run of >= 3 bytes (e.g. `": 7,` in
+///   `"seq": 7,`): `memmem` on that anchor, then a case-insensitive check
+///   around each candidate;
+/// * otherwise: ASCII case-insensitive Aho-Corasick.
+#[derive(Debug, Clone, Default)]
 pub struct SearchQuery {
     needle: String,
+    matcher: Option<Arc<Matcher>>,
 }
+
+#[derive(Debug)]
+struct Matcher {
+    needle: Vec<u8>,
+    kind: MatchKind,
+    /// Used for highlighting (all match ranges).
+    ac: AhoCorasick,
+}
+
+#[derive(Debug)]
+enum MatchKind {
+    Exact(memchr::memmem::Finder<'static>),
+    Anchored { anchor: memchr::memmem::Finder<'static>, offset: usize },
+    Ac,
+}
+
+const MIN_ANCHOR: usize = 3;
+
+impl Matcher {
+    fn new(needle: &str) -> Self {
+        let bytes = needle.as_bytes().to_vec();
+        let ac = AhoCorasickBuilder::new()
+            .ascii_case_insensitive(true)
+            .build([&bytes])
+            .expect("single literal pattern always builds");
+        let kind = if !bytes.iter().any(u8::is_ascii_alphabetic) {
+            MatchKind::Exact(memchr::memmem::Finder::new(&bytes).into_owned())
+        } else {
+            // Longest run without ASCII letters.
+            let (mut best, mut start) = ((0, 0), None::<usize>);
+            for (i, b) in bytes.iter().chain(std::iter::once(&b'a')).enumerate() {
+                match (b.is_ascii_alphabetic(), start) {
+                    (false, None) => start = Some(i),
+                    (true, Some(s)) => {
+                        if i - s > best.1 - best.0 {
+                            best = (s, i);
+                        }
+                        start = None;
+                    }
+                    _ => {}
+                }
+            }
+            if best.1 - best.0 >= MIN_ANCHOR {
+                MatchKind::Anchored {
+                    anchor: memchr::memmem::Finder::new(&bytes[best.0..best.1]).into_owned(),
+                    offset: best.0,
+                }
+            } else {
+                MatchKind::Ac
+            }
+        };
+        Self { needle: bytes, kind, ac }
+    }
+
+    fn is_match(&self, hay: &[u8]) -> bool {
+        match &self.kind {
+            MatchKind::Exact(f) => f.find(hay).is_some(),
+            MatchKind::Anchored { anchor, offset } => {
+                let n = self.needle.len();
+                anchor.find_iter(hay).any(|pos| {
+                    pos >= *offset
+                        && pos - offset + n <= hay.len()
+                        && hay[pos - offset..pos - offset + n].eq_ignore_ascii_case(&self.needle)
+                })
+            }
+            MatchKind::Ac => self.ac.is_match(hay),
+        }
+    }
+}
+
+impl PartialEq for SearchQuery {
+    fn eq(&self, other: &Self) -> bool {
+        self.needle == other.needle
+    }
+}
+
+impl Eq for SearchQuery {}
 
 impl SearchQuery {
     pub fn new(text: &str) -> Self {
-        Self { needle: text.trim().to_lowercase() }
+        let needle = text.trim().to_string();
+        let matcher = (!needle.is_empty()).then(|| Arc::new(Matcher::new(&needle)));
+        Self { needle, matcher }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.needle.is_empty()
+        self.matcher.is_none()
     }
 
-    /// The lower-cased, trimmed search text.
+    /// The trimmed search text.
     pub fn needle(&self) -> &str {
         &self.needle
     }
 
-    pub fn matches_lowercase(&self, haystack_lower: &str) -> bool {
-        self.needle.is_empty() || haystack_lower.contains(&self.needle)
+    /// An empty query matches everything.
+    pub fn matches(&self, haystack: &[u8]) -> bool {
+        self.matcher.as_ref().is_none_or(|m| m.is_match(haystack))
+    }
+
+    /// Byte ranges of all matches (for highlighting).
+    pub fn find_ranges<'a>(&'a self, haystack: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+        self.matcher.iter().flat_map(move |m| m.ac.find_iter(haystack).map(|x| x.range()))
     }
 }
 
@@ -95,9 +193,37 @@ mod tests {
     }
 
     #[test]
-    fn search_is_case_insensitive() {
+    fn search_is_ascii_case_insensitive() {
         let q = SearchQuery::new("  HeLLo ");
-        assert!(q.matches_lowercase("say hello world"));
-        assert!(!q.matches_lowercase("bye"));
+        assert!(q.matches(b"say hello world"));
+        assert!(!q.matches(b"bye"));
+        assert_eq!(q.find_ranges("HELLO hello").collect::<Vec<_>>(), vec![0..5, 6..11]);
+        assert!(SearchQuery::new("상품").matches("상품-1".as_bytes()));
+        assert!(SearchQuery::new("").matches(b"anything"));
+    }
+
+    #[test]
+    fn strategies_agree_with_reference() {
+        let hay = "{
+  \"SEQ\": 7,
+  \"name\": \"상품-7-1\", \"desc\": \"Lorem IPSUM\" }";
+        let cases = [
+            ("\"seq\": 7,", true),   // anchored on `": 7,`
+            ("\"seq\": 8,", false),
+            ("상품-7-", true),        // exact (no ASCII letters)
+            ("상품-8-", false),
+            ("lorem ipsum", true),    // Aho-Corasick (no letter-free run)
+            ("ipsum dolor", false),
+            ("ab", false),
+            ("\": 7", true),          // starts at offset 0 of the needle
+        ];
+        for (needle, expected) in cases {
+            let q = SearchQuery::new(needle);
+            let reference = hay.to_ascii_lowercase().contains(&needle.to_ascii_lowercase());
+            assert_eq!(reference, expected, "reference for {needle}");
+            assert_eq!(q.matches(hay.as_bytes()), expected, "{needle}");
+        }
+        // Candidate anchor near the haystack start must not underflow.
+        assert!(!SearchQuery::new("xx: 1,").matches(b": 1,"));
     }
 }

@@ -40,7 +40,12 @@ cargo build --release
 # target/release/solace-cli(.exe)     CLI
 ```
 
-Linux 는 GUI 빌드에 `libxkbcommon-dev libxcb-*-dev libwayland-dev libgl1-mesa-dev` 가 필요합니다.
+Linux 는 빌드에 별도 개발 패키지가 필요 없습니다(X11/Wayland/xkbcommon 을 런타임에 로드).
+GUI 실행에는 `libxkbcommon-x11-0`, OpenGL(`libgl1`), 한글 표시용 CJK 폰트(`fonts-nanum` 또는 `fonts-noto-cjk`)가 필요합니다.
+
+```shell
+sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian
+```
 
 ### Solace C 라이브러리
 
@@ -82,12 +87,17 @@ Linux 는 GUI 빌드에 `libxkbcommon-dev libxcb-*-dev libwayland-dev libgl1-mes
   "MaxRecords": 5000,
   "ReplyTimeoutMs": 5000,
   "RequestTimeoutMs": 5000,
-  "SolclientLibrary": "C:/solclient/bin/Win64/libsolclient.dll"
+  "SolclientLibrary": "C:/solclient/bin/Win64/libsolclient.dll",
+  "SpoolEnabled": true,
+  "SpoolMaxMB": 2048,
+  "SpoolSegmentMB": 256,
+  "HotMaxMB": 256
 }
 ```
 
 - 원본의 단일 접속 형식(`{ "HostName": ... }`)도 읽습니다.
 - `MaxRecords` 이하 키는 새로 추가된 선택 항목입니다.
+- `Spool*`, `HotMaxMB`: Browse 스풀 설정(아래 "Browse 스풀" 참고). `SpoolDir` 로 위치를 바꿀 수 있습니다.
 - 메시지 변수: `${1}`, `${2}`… (CLI 인자), `${TimeKey}` (`yyyyMMddHHmmssfffffff`), `$[1,2,3]` (무작위 선택).
 
 ## GUI
@@ -102,9 +112,25 @@ solace-client --mock                # 브로커 없이 체험
 - **탭 = 접속 세션.** 탭마다 독립된 세션/스레드/solClient 컨텍스트를 가집니다.
 - **Send / Receive 모드**: Queue/Topic, Publish/Request, Persistent, 인코딩(SDT stream = 원본 호환 / Binary),
   Listen reply(응답 큐), 큐 Consume, 편집기(Format JSON, Remove escapes, 별칭 확장, 히스토리 Alt+↑/↓, Ctrl+Enter 전송).
-- **Browse 모드**: 비파괴 브라우징, Pause/Resume, Exclude 패턴 on/off, JSON 포맷, 수신/제외 카운터.
+- **Browse 모드**: 비파괴 브라우징, Pause/Resume, Exclude 패턴 on/off, JSON 포맷, 수신/제외 카운터, 스풀 보관(Keep spool).
 - 두 모드는 같은 메시지 로그(검색·이전/다음 매치·매치만 보기·상세 보기·복사·"Use as message")를 사용합니다.
 - 모드를 바꿔도 다른 모드는 백그라운드에서 계속 동작하며, 탭 헤더에 안 읽은 건수가 표시됩니다.
+### Browse 스풀
+
+- Browse 로 받은 메시지는 곧바로 스풀 파일(`%LOCALAPPDATA%\solace-client\spool`, Linux `~/.local/share/solace-client/spool`)에 기록됩니다.
+  메모리에는 메시지당 40 바이트 인덱스와 최신 구간(`MaxRecords` 건, `HotMaxMB`)만 남습니다.
+- **Format JSON** 이 켜져 있으면 포맷된 본문을 저장하고 레코드에 `FORMATTED` 플래그를 남깁니다.
+  꺼져 있으면 원문을 저장하고, 상세 보기에서만 후처리로 포맷합니다(플래그가 있는 레코드는 다시 포맷하지 않음).
+- 실행(Browse 시작)마다 새 스풀 디렉터리가 생기고 `SpoolSegmentMB` 단위로 나뉩니다. `SpoolMaxMB` 를 넘으면 가장 오래된 세그먼트부터 삭제됩니다.
+- 탭을 닫거나 Browse 를 다시 시작하면 스풀은 삭제됩니다. **Keep spool** 을 켜면 `spool/kept/` 로 옮겨 보관합니다.
+  비정상 종료로 남은 실행 디렉터리는 24시간 뒤 다음 실행 때 정리됩니다.
+- 검색은 백그라운드 스레드에서 메모리 구간과 스풀 파일을 순차 스캔하며 진행률을 표시합니다(ASCII 대소문자 무시, 한글은 그대로 일치).
+- 상세 보기는 백그라운드에서 읽고 처음 256 KB 만 그립니다(“Show all”, 복사는 항상 전체).
+- `SpoolEnabled: false` 이면 예전처럼 메모리(`MaxRecords`)만 사용합니다.
+
+> 스풀 파일은 메시지 본문을 **암호화 없이** 디스크에 기록합니다. 민감한 데이터를 다룬다면 `SpoolEnabled: false` 로 끄거나
+> Keep spool 을 쓰지 마십시오.
+
 - 단축키: Ctrl+T 새 탭, Ctrl+W 닫기, Ctrl+Tab 다음 탭, Ctrl+F 검색.
 - 로그: Windows `%LOCALAPPDATA%\solace-client\logs`, Linux `~/.local/share/solace-client/logs`, macOS `~/Library/Application Support/solace-client/logs` (`SOLACE_LOG=debug` 로 상세화).
 
@@ -164,11 +190,13 @@ SOLACE_IT_REQUEST_TOPIC=it/request/session cargo test -p solace-engine --test br
 검증 이력 (2026-11-28, 브로커 10.26.0 arm64 / Podman, 클라이언트 Windows x64 + solClient C API 10.0.0):
 SEMP 큐 목록, SDT stream·Binary 전송, 한글 디코딩, Browse(비파괴, Exclude), Consume(처리한 메시지만 ack),
 Listen reply(`JMSCorrelationID` selector, 응답 ack), 응답 없음 타임아웃, 없는 큐 bind 실패, GUI Browse 탭.
+Browse 스풀(실제 브로커): 300 × 16 KB, Format on/off 플래그, 파일 재읽기 일치, 세그먼트 삭제(예산 512 KB), 종료 후 정리.
+Linux aarch64(Ubuntu 20.04, oci-vm1)에서 네이티브 빌드·clippy·단위 테스트·브로커 연동 테스트·CLI·GUI(Xvfb) 확인.
 토픽 Request/reply: SDT stream·Binary·한글·파일·stdin 입력, 3초 지연 응답 수신, `--timeout` 초과·구독자 없음 시 타임아웃 오류,
 세션 액터 경유 50회 연속 요청 p50 206 ms / p95 444 ms (클라이언트-브로커 RTT 약 209 ms, 즉 요청당 약 1 RTT).
 
 ## 현재 한계
 
 - Listen reply 는 전송마다 응답 큐에 selector flow 를 bind/unbind 하므로 원거리 브로커에서 전송당 수 RTT 가 걸립니다(RTT 209 ms 에서 약 1.9 s).
-- macOS·Linux 빌드는 CI 설정만 있고 직접 실행 검증은 하지 않았습니다.
+- macOS 는 CI 설정만 있고 직접 빌드·실행 검증은 하지 않았습니다.
 - TLS 인증서 설정, Kerberos 등 고급 세션 속성은 아직 노출하지 않았습니다.

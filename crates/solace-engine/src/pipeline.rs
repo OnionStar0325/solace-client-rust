@@ -53,16 +53,16 @@ impl Processor {
             tracing::debug!(msg_id = ?msg.msg_id, "message excluded");
             return None;
         }
-        let body = if settings.format_json.load(Ordering::Relaxed) {
-            content::format_json_or_keep(&msg.payload)
-        } else {
-            msg.payload.clone()
-        };
+        // With "Format JSON" on, format here and mark the record, so neither the
+        // spool reader nor the viewer formats it again. Non-JSON bodies are
+        // kept as-is but still marked (a retry in the viewer would fail too).
+        let formatted = settings.format_json.load(Ordering::Relaxed);
+        let body = if formatted { content::format_json_or_keep(&msg.payload) } else { msg.payload.clone() };
         let record_kind = match kind {
             FlowKind::Browse => RecordKind::Browsed,
             FlowKind::Consume => RecordKind::Received,
         };
-        Some(Record::from_inbound(record_kind, msg, body))
+        Some(Record::from_inbound(record_kind, msg, body, formatted))
     }
 }
 
@@ -78,7 +78,12 @@ mod tests {
         assert!(p.process(FlowKind::Browse, &InboundMessage::new("SKIP me".into()), &settings, &stats).is_none());
         let r = p.process(FlowKind::Browse, &InboundMessage::new("{\"a\":1}".into()), &settings, &stats).unwrap();
         assert!(r.content.contains("\n"));
-        assert_eq!(stats.received.load(Ordering::Relaxed), 2);
+        assert!(r.formatted);
+        settings.format_json.store(false, Ordering::Relaxed);
+        let r = p.process(FlowKind::Browse, &InboundMessage::new("{\"a\":1}".into()), &settings, &stats).unwrap();
+        assert_eq!(r.content, "{\"a\":1}");
+        assert!(!r.formatted);
+        assert_eq!(stats.received.load(Ordering::Relaxed), 3);
         assert_eq!(stats.excluded.load(Ordering::Relaxed), 1);
         settings.exclude.store(false, Ordering::Relaxed);
         assert!(p.process(FlowKind::Browse, &InboundMessage::new("SKIP me".into()), &settings, &stats).is_some());

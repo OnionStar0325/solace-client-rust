@@ -65,6 +65,12 @@ impl SolaceApp {
             options,
         };
         app.reload_config();
+        // Spool runs left behind by crashed instances (live runs are touched constantly).
+        let spool_base = solace_engine::spool::SpoolConfig::from_app(&app.config).base_dir;
+        let removed = solace_engine::spool::cleanup_stale(&spool_base, Duration::from_secs(24 * 3600));
+        if removed > 0 {
+            tracing::info!(removed, dir = %spool_base.display(), "stale spool runs removed");
+        }
         let mode = match app.options.mode {
             StartMode::Exchange => Mode::Exchange,
             StartMode::Browse => Mode::Browse,

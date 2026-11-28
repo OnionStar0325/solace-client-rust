@@ -158,6 +158,109 @@ fn request_reply_through_session_actor() {
     assert!(records(&ev, RecordKind::Error).iter().any(|r| r.content.contains("no reply")), "{ev:?}");
 }
 
+/// Browse through the spool (real flow -> processor -> spool files): format
+/// flag on/off, read-back equality, and segment eviction under a small budget.
+#[test]
+fn browse_spool_roundtrip_and_eviction() {
+    use solace_engine::spool::{SpoolConfig, SpoolReader};
+
+    let Some(info) = info() else {
+        return;
+    };
+    let queue = info.queue_name.clone();
+    let base = std::env::temp_dir().join(format!("it-spool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    // 256 KB segments, 512 KB budget: 300 x ~16 KB forces evictions.
+    let cfg = SessionConfig {
+        spool: Some(SpoolConfig { base_dir: base.clone(), segment_bytes: 256 << 10, max_bytes: 512 << 10 }),
+    };
+    let connector = create_connector(BackendKind::Solclient, None);
+    let h = SessionHandle::spawn_with(connector, info.clone(), Arc::new(|| {}), cfg);
+    collect(&h, Duration::from_secs(10), |e| matches!(e, SessionEvent::State(ConnState::Connected)));
+
+    const N: usize = 300;
+    let body = |i: usize| format!("{{\"i\":{i},\"name\":\"상품-{i}\",\"pad\":\"{}\"}}", "x".repeat(16_000));
+    let mut last = 0;
+    for i in 0..N {
+        last = h.send(SendSpec {
+            destination: Destination::queue(queue.clone()),
+            payload: body(i),
+            encoding: PayloadEncoding::SdtStream,
+            persistent: true,
+            reply: None,
+        });
+    }
+    let ev = collect(&h, Duration::from_secs(60), |e| matches!(e, SessionEvent::SendFinished { ticket, .. } if *ticket == last));
+    assert!(ev.iter().any(|e| matches!(e, SessionEvent::SendFinished { ticket, ok: true } if *ticket == last)));
+
+    for format_json in [true, false] {
+        h.settings(FlowKind::Browse).format_json.store(format_json, std::sync::atomic::Ordering::Relaxed);
+        h.start_flow(FlowKind::Browse, queue.clone());
+        let started = Instant::now();
+        let (mut files, mut rows, mut evicted) = (None, Vec::new(), None::<u32>);
+        while rows.len() < N && started.elapsed() < Duration::from_secs(60) {
+            for ev in h.drain(1000) {
+                match ev {
+                    SessionEvent::SpoolStarted { files: f } => files = Some(f),
+                    SessionEvent::Spooled { rows: r } => rows.extend(r),
+                    SessionEvent::SpoolEvicted { through_segment } => evicted = Some(through_segment),
+                    SessionEvent::Record { target: LogTarget::Browse, record } => panic!("not spooled: {}", record.content),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let elapsed = started.elapsed();
+        let files = files.expect("SpoolStarted");
+        assert_eq!(rows.len(), N, "format_json={format_json}");
+        let evicted = evicted.expect("small budget must evict segments");
+        assert!(files.bytes_on_disk() <= (512 + 256) << 10, "disk {}", files.bytes_on_disk());
+
+        let mut reader = SpoolReader::new(files.clone());
+        let mut readable = 0;
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row.entry.formatted(), format_json);
+            assert_eq!(row.record.formatted, format_json);
+            let expected = if format_json { solace_core::content::format_json_or_keep(&body(i)) } else { body(i) };
+            assert_eq!(row.record.content, expected, "record {i}");
+            if row.entry.segment > evicted {
+                let back = reader.read(&row.entry).unwrap();
+                assert_eq!(back.content, expected, "spool read-back {i}");
+                assert_eq!(back.formatted, format_json);
+                readable += 1;
+            } else {
+                assert!(reader.read(&row.entry).is_err(), "evicted segment {} still readable", row.entry.segment);
+            }
+        }
+        eprintln!(
+            "spool browse format_json={format_json}: {N} msgs in {elapsed:?}, evicted through segment {evicted},              {readable} readable, {} KB on disk",
+            files.bytes_on_disk() >> 10
+        );
+        h.stop_flow(FlowKind::Browse);
+        drop(reader);
+    }
+
+    // Clean the queue for the other tests.
+    h.start_flow(FlowKind::Consume, queue.clone());
+    let started = Instant::now();
+    let mut consumed = 0;
+    while consumed < N && started.elapsed() < Duration::from_secs(60) {
+        consumed += records(&h.drain(1000), RecordKind::Received).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(consumed, N);
+    h.stop_flow(FlowKind::Consume);
+    drop(h);
+    // Spool directories are removed once the session and readers are gone.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let leftover = || std::fs::read_dir(base.join("session")).map(|d| d.count()).unwrap_or(0);
+    while leftover() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(leftover(), 0, "spool runs left behind");
+    let _ = std::fs::remove_dir_all(base);
+}
+
 #[test]
 fn browse_unknown_queue_fails() {
     let Some(info) = info() else {

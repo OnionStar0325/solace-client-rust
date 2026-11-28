@@ -2,18 +2,22 @@
 //!
 //! Pause stops the broker flow (`solClient_flow_stop`) instead of buffering
 //! messages in memory, so a paused browser costs nothing while it waits.
+//!
+//! With `SpoolEnabled` (default) every browse run writes its records to a
+//! spool file; the log keeps an index plus the newest records in memory.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
-use solace_core::ConnectionInfo;
+use solace_core::{AppConfig, ConnectionInfo};
+use solace_engine::spool::SpoolFiles;
 use solace_engine::{FlowKind, FlowState, Record, SessionHandle};
 
 use super::exchange::flow_label;
 use super::ViewAction;
 use crate::dialogs::queue_list::QueueTarget;
-use crate::message_log::MessageLog;
+use crate::message_log::{LogStore, MessageLog};
 use crate::{theme, widgets};
 
 pub struct BrowseView {
@@ -21,18 +25,27 @@ pub struct BrowseView {
     active_queue: String,
     state: FlowState,
     exclude_count: usize,
+    hot_max_records: usize,
+    hot_max_bytes: usize,
     pub log: MessageLog,
 }
 
 impl BrowseView {
-    pub fn new(id: egui::Id, info: &ConnectionInfo, capacity: usize) -> Self {
+    pub fn new(id: egui::Id, info: &ConnectionInfo, config: &AppConfig) -> Self {
         Self {
             queue: info.queue_name.clone(),
             active_queue: String::new(),
             state: FlowState::Idle,
             exclude_count: info.exclude_patterns().len(),
-            log: MessageLog::new(id.with("log"), capacity),
+            hot_max_records: config.max_records,
+            hot_max_bytes: (config.hot_max_mb as usize).saturating_mul(1024 * 1024),
+            log: MessageLog::new(id.with("log"), LogStore::memory(config.max_records)),
         }
+    }
+
+    /// A browse run started spooling: show it in a fresh spool-backed log.
+    pub fn on_spool_started(&mut self, files: Arc<SpoolFiles>) {
+        self.log.replace_store(LogStore::spool(files, self.hot_max_records, self.hot_max_bytes));
     }
 
     pub fn reset_flow(&mut self) {
@@ -102,6 +115,21 @@ impl BrowseView {
             widgets::atomic_checkbox(ui, &settings.exclude, &format!("Exclude ({})", self.exclude_count))
                 .on_hover_text("Drop messages matching ExcludePatterns");
             widgets::atomic_checkbox(ui, &settings.format_json, "Format JSON");
+            if let Some(files) = self.log.store().files() {
+                let mut keep = files.keep();
+                if ui
+                    .checkbox(&mut keep, "Keep spool")
+                    .on_hover_text(format!(
+                        "Spool: {}
+Kept spools are moved to {} when the run ends; otherwise they are deleted.",
+                        files.dir().display(),
+                        files.kept_dir().display()
+                    ))
+                    .changed()
+                {
+                    files.set_keep(keep);
+                }
+            }
             let stats = handle.stats(FlowKind::Browse);
             ui.label(
                 RichText::new(format!(

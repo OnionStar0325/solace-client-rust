@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_MAX_RECORDS: usize = 5_000;
 pub const DEFAULT_REPLY_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_SPOOL_MAX_MB: u64 = 2_048;
+pub const DEFAULT_SPOOL_SEGMENT_MB: u64 = 256;
+pub const DEFAULT_HOT_MAX_MB: u64 = 256;
 
 /// One broker connection profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +85,19 @@ pub struct AppConfig {
     /// Explicit path of `libsolclient` (`.dll` / `.so` / `.dylib`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solclient_library: Option<String>,
+    /// Browse mode writes received messages to a spool file on disk and keeps
+    /// only the newest ones in memory. `false` = memory only (`MaxRecords`).
+    pub spool_enabled: bool,
+    /// Spool directory (default: per-user data dir `solace-client/spool`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spool_dir: Option<String>,
+    /// Disk budget per browse run; oldest segments are deleted beyond it.
+    pub spool_max_mb: u64,
+    /// Size of one spool segment file.
+    pub spool_segment_mb: u64,
+    /// Memory budget of the in-memory "hot" window of the browse log
+    /// (the record count is also capped by `MaxRecords`).
+    pub hot_max_mb: u64,
 }
 
 impl Default for AppConfig {
@@ -95,6 +111,11 @@ impl Default for AppConfig {
             reply_timeout_ms: DEFAULT_REPLY_TIMEOUT_MS,
             request_timeout_ms: DEFAULT_REQUEST_TIMEOUT_MS,
             solclient_library: None,
+            spool_enabled: true,
+            spool_dir: None,
+            spool_max_mb: DEFAULT_SPOOL_MAX_MB,
+            spool_segment_mb: DEFAULT_SPOOL_SEGMENT_MB,
+            hot_max_mb: DEFAULT_HOT_MAX_MB,
         }
     }
 }
@@ -136,6 +157,13 @@ impl AppConfig {
     pub fn normalize(&mut self) {
         if self.max_records == 0 {
             self.max_records = DEFAULT_MAX_RECORDS;
+        }
+        if self.spool_segment_mb == 0 {
+            self.spool_segment_mb = DEFAULT_SPOOL_SEGMENT_MB;
+        }
+        self.spool_max_mb = self.spool_max_mb.max(self.spool_segment_mb);
+        if self.hot_max_mb == 0 {
+            self.hot_max_mb = DEFAULT_HOT_MAX_MB;
         }
         let mut seq = 1;
         for conn in &mut self.connections {

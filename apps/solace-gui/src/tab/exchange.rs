@@ -12,7 +12,7 @@ use solace_engine::{
 
 use super::{Shared, ViewAction};
 use crate::dialogs::queue_list::QueueTarget;
-use crate::message_log::{LogAction, MessageLog};
+use crate::message_log::{LogAction, LogStore, MessageLog};
 use crate::{theme, widgets};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,7 @@ impl ExchangeView {
             pending: None,
             consume_queue: info.reply_queue_name.clone(),
             consume_state: FlowState::Idle,
-            log: MessageLog::new(id.with("log"), capacity),
+            log: MessageLog::new(id.with("log"), LogStore::memory(capacity)),
         }
     }
 

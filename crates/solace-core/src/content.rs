@@ -40,13 +40,14 @@ pub fn preview(text: &str, max_chars: usize) -> String {
             break;
         }
         match ch {
-            '\r' => {}
-            '\n' | '\t' => {
-                if !out.ends_with(' ') {
+            // Collapse any whitespace run (newlines + JSON indentation) to one space.
+            c if c.is_whitespace() => {
+                if !out.is_empty() && !out.ends_with(' ') {
                     out.push(' ');
                     count += 1;
                 }
             }
+            '\u{fffd}' => {}
             c => {
                 out.push(c);
                 count += 1;
@@ -75,7 +76,8 @@ mod tests {
 
     #[test]
     fn preview_collapses_whitespace() {
-        assert_eq!(preview("{\n  \"a\": 1\n}", 100), "{   \"a\": 1 }");
+        assert_eq!(preview("{\n  \"a\": 1\n}", 100), "{ \"a\": 1 }");
+        assert_eq!(preview("  lead", 100), "lead");
         assert_eq!(preview("abcdef", 3), "abc…");
     }
 }

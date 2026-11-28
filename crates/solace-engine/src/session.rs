@@ -4,7 +4,10 @@
 //! * **control** – connects, then owns the queue flows (start/pause/resume/stop);
 //! * **sender** – runs sends and requests, so a 5 s reply wait never blocks
 //!   flow control or the UI;
-//! * **processor** – exclude filter + JSON formatting of inbound messages.
+//! * **processor** – exclude filter + JSON formatting of inbound messages;
+//!   with a spool configured, browse records are appended to spool files and
+//!   only index rows (plus the record for the in-memory hot window) are sent
+//!   to the UI in batches.
 //!
 //! All UI-facing traffic goes through one bounded event channel. When the UI
 //! falls behind, the channel fills and back-pressure reaches the broker flow
@@ -12,8 +15,8 @@
 //! every message to an unbounded RichTextBox / list).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender, TrySendError};
 use solace_core::{content, ConnectionInfo, ExcludeFilter};
@@ -21,15 +24,23 @@ use solace_core::{content, ConnectionInfo, ExcludeFilter};
 use crate::backend::{Connection, Connector, FlowHandle};
 use crate::model::*;
 use crate::pipeline::{FlowSettings, FlowStats, Processor};
+use crate::spool::{SpoolConfig, SpoolEntry, SpoolFiles, SpoolWriter};
 
 const RAW_CHANNEL: usize = 1_024;
 const EVENT_CHANNEL: usize = 8_192;
+/// Spool rows are flushed to disk and published at this size or age.
+const SPOOL_BATCH: usize = 256;
+const SPOOL_FLUSH: Duration = Duration::from_millis(100);
 
 /// Wakes the UI (e.g. `egui::Context::request_repaint`).
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
-/// Filled with the flow handle once the flow is bound; used for acks.
-type AckSlot = OnceLock<Arc<dyn FlowHandle>>;
+/// Filled with the flow handle once the flow is bound; used for "processed"
+/// notifications (consumer ack / browser window refill).
+///
+/// Weak on purpose: the flow's own message callback holds this slot, so a
+/// strong reference would form a cycle and the flow would never be unbound.
+type AckSlot = OnceLock<Weak<dyn FlowHandle>>;
 
 /// Inbound message on its way from a flow callback to the processor.
 struct Raw {
@@ -38,12 +49,39 @@ struct Raw {
     ack: Arc<AckSlot>,
 }
 
+enum RawMsg {
+    Msg(Raw),
+    /// Replace the browse spool writer (new browse run); `None` = memory only.
+    Spool(Option<SpoolWriter>),
+}
+
+/// One spooled browse record: its file location plus the record itself for
+/// the viewer's in-memory hot window.
+#[derive(Debug, Clone)]
+pub struct SpoolRow {
+    pub entry: SpoolEntry,
+    pub record: Arc<Record>,
+}
+
 #[derive(Debug, Clone)]
 pub enum SessionEvent {
     State(ConnState),
     Flow { kind: FlowKind, state: FlowState, queue: String },
     Record { target: LogTarget, record: Arc<Record> },
     SendFinished { ticket: u64, ok: bool },
+    /// A browse run started writing to this spool; following `Spooled` rows belong to it.
+    SpoolStarted { files: Arc<SpoolFiles> },
+    /// Batch of browse records already flushed to the spool (readable).
+    Spooled { rows: Vec<SpoolRow> },
+    /// Segments with id `<=` this were deleted (disk budget).
+    SpoolEvicted { through_segment: u32 },
+}
+
+/// Optional session features.
+#[derive(Debug, Clone, Default)]
+pub struct SessionConfig {
+    /// Spool browse records to disk; `None` keeps them in memory only.
+    pub spool: Option<SpoolConfig>,
 }
 
 enum Command {
@@ -98,6 +136,10 @@ impl Emitter {
 
 impl SessionHandle {
     pub fn spawn(connector: Arc<dyn Connector>, info: ConnectionInfo, notify: Notify) -> Self {
+        Self::spawn_with(connector, info, notify, SessionConfig::default())
+    }
+
+    pub fn spawn_with(connector: Arc<dyn Connector>, info: ConnectionInfo, notify: Notify, config: SessionConfig) -> Self {
         let (cmd_tx, cmd_rx) = unbounded();
         let (evt_tx, events) = bounded(EVENT_CHANNEL);
         let settings = [Arc::new(FlowSettings::default()), Arc::new(FlowSettings::default())];
@@ -112,6 +154,7 @@ impl SessionHandle {
             emitter,
             settings: settings.clone(),
             stats: stats.clone(),
+            config,
         };
         let name = format!("session-{}", info.display_name());
         if let Err(e) = std::thread::Builder::new().name(name).spawn(move || ctl.run(cmd_rx)) {
@@ -182,6 +225,7 @@ struct Control {
     emitter: Emitter,
     settings: [Arc<FlowSettings>; 2],
     stats: [Arc<FlowStats>; 2],
+    config: SessionConfig,
 }
 
 fn target_of(kind: FlowKind) -> LogTarget {
@@ -226,6 +270,15 @@ impl Control {
                 Command::StartFlow { kind, queue } => {
                     flows[kind.index()] = None;
                     em.emit(SessionEvent::Flow { kind, state: FlowState::Starting, queue: queue.clone() });
+                    if kind == FlowKind::Browse {
+                        // New browse run: new spool (the previous one is deleted once
+                        // the processor and the viewer drop it).
+                        let writer = self.new_spool_writer(&queue);
+                        if let Some(w) = &writer {
+                            em.emit(SessionEvent::SpoolStarted { files: w.files().clone() });
+                        }
+                        let _ = raw_tx.send(RawMsg::Spool(writer));
+                    }
                     let tx = raw_tx.clone();
                     let notice_em = em.clone();
                     let q = queue.clone();
@@ -235,7 +288,7 @@ impl Control {
                         kind,
                         &queue,
                         Arc::new(move |m| {
-                            let _ = tx.send(Raw { kind, msg: m, ack: msg_slot.clone() });
+                            let _ = tx.send(RawMsg::Msg(Raw { kind, msg: m, ack: msg_slot.clone() }));
                         }),
                         Arc::new(move |n| match n {
                             Ok(text) => tracing::debug!(%text, "flow notice"),
@@ -249,7 +302,7 @@ impl Control {
                     // Flows open stopped: publish the handle for acks, then start.
                     let result = result.and_then(|handle| {
                         let handle: Arc<dyn FlowHandle> = Arc::from(handle);
-                        let _ = slot.set(handle.clone());
+                        let _ = slot.set(Arc::downgrade(&handle));
                         handle.resume()?;
                         Ok(handle)
                     });
@@ -305,35 +358,34 @@ impl Control {
         }
     }
 
-    fn spawn_processor(&self) -> Sender<Raw> {
-        let (raw_tx, raw_rx) = bounded::<Raw>(RAW_CHANNEL);
+    fn new_spool_writer(&self, queue: &str) -> Option<SpoolWriter> {
+        let cfg = self.config.spool.clone()?;
+        let label = format!("{}-{queue}", self.info.display_name());
+        match SpoolFiles::create(&cfg.base_dir, &label).and_then(|files| SpoolWriter::new(files, cfg)) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                self.emitter.record(LogTarget::Browse, Record::error(format!("Spool disabled, keeping messages in memory: {e}")));
+                None
+            }
+        }
+    }
+
+    fn spawn_processor(&self) -> Sender<RawMsg> {
+        let (raw_tx, raw_rx) = bounded::<RawMsg>(RAW_CHANNEL);
         let (filter, errors) = ExcludeFilter::lenient(self.info.exclude_patterns());
         for e in errors {
             self.emitter.record(LogTarget::Browse, Record::error(e));
         }
-        let processor = Processor { filter };
-        let em = self.emitter.clone();
-        let settings = self.settings.clone();
-        let stats = self.stats.clone();
-        let spawned = std::thread::Builder::new().name("session-processor".into()).spawn(move || {
-            for Raw { kind, msg, ack } in raw_rx.iter() {
-                let i = kind.index();
-                if let Some(record) = processor.process(kind, &msg, &settings[i], &stats[i]) {
-                    if !em.record(target_of(kind), record) {
-                        // UI gone: leave the message unacked so it is redelivered.
-                        break;
-                    }
-                }
-                // Ack only after the record reached the UI (or was excluded on purpose).
-                if kind == FlowKind::Consume {
-                    if let (Some(flow), Some(id)) = (ack.get(), msg.msg_id) {
-                        if let Err(e) = flow.ack(id) {
-                            tracing::warn!(error = %e, msg_id = id, "ack failed");
-                        }
-                    }
-                }
-            }
-        });
+        let worker = ProcessorWorker {
+            processor: Processor { filter },
+            em: self.emitter.clone(),
+            settings: self.settings.clone(),
+            stats: self.stats.clone(),
+            spool: None,
+            pending: Vec::new(),
+            first_pending: None,
+        };
+        let spawned = std::thread::Builder::new().name("session-processor".into()).spawn(move || worker.run(raw_rx));
         if let Err(e) = spawned {
             tracing::error!(error = %e, "cannot spawn processor thread");
         }
@@ -345,11 +397,12 @@ impl Control {
         let em = self.emitter.clone();
         let settings = self.settings[FlowKind::Consume.index()].clone();
         let spawned = std::thread::Builder::new().name("session-sender".into()).spawn(move || {
+            // (body, formatted flag)
             let fmt = |s: &str| {
                 if settings.format_json.load(Ordering::Relaxed) {
-                    content::format_json_or_keep(s)
+                    (content::format_json_or_keep(s), true)
                 } else {
-                    s.to_owned()
+                    (s.to_owned(), false)
                 }
             };
             for job in rx.iter() {
@@ -359,8 +412,8 @@ impl Control {
                         let ok = match conn.send(&spec) {
                             Ok(SendOutcome::Sent) => em.record(LogTarget::Exchange, Record::info("Done.")),
                             Ok(SendOutcome::Replied(m)) => {
-                                let body = fmt(&m.payload);
-                                em.record(LogTarget::Exchange, Record::from_inbound(RecordKind::Reply, &m, body))
+                                let (body, formatted) = fmt(&m.payload);
+                                em.record(LogTarget::Exchange, Record::from_inbound(RecordKind::Reply, &m, body, formatted))
                             }
                             Ok(SendOutcome::NoReply) => {
                                 let ms = spec.reply.as_ref().map_or(Duration::ZERO, |r| r.timeout).as_millis();
@@ -378,8 +431,8 @@ impl Control {
                         em.record(LogTarget::Exchange, Record::new(RecordKind::Sent, spec.destination.to_string(), spec.payload.clone()));
                         match conn.request(&spec) {
                             Ok(m) => {
-                                let body = fmt(&m.payload);
-                                em.record(LogTarget::Exchange, Record::from_inbound(RecordKind::Reply, &m, body));
+                                let (body, formatted) = fmt(&m.payload);
+                                em.record(LogTarget::Exchange, Record::from_inbound(RecordKind::Reply, &m, body, formatted));
                                 (ticket, true)
                             }
                             Err(e) => {
@@ -401,6 +454,113 @@ impl Control {
             tracing::error!(error = %e, "cannot spawn sender thread");
         }
         tx
+    }
+}
+
+/// State of the processor thread.
+struct ProcessorWorker {
+    processor: Processor,
+    em: Emitter,
+    settings: [Arc<FlowSettings>; 2],
+    stats: [Arc<FlowStats>; 2],
+    spool: Option<SpoolWriter>,
+    pending: Vec<SpoolRow>,
+    first_pending: Option<Instant>,
+}
+
+impl ProcessorWorker {
+    fn run(mut self, rx: Receiver<RawMsg>) {
+        loop {
+            let msg = match rx.recv_timeout(SPOOL_FLUSH) {
+                Ok(m) => m,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    if !self.flush() {
+                        break;
+                    }
+                    continue;
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            };
+            match msg {
+                RawMsg::Spool(writer) => {
+                    if !self.flush() {
+                        break;
+                    }
+                    self.spool = writer;
+                }
+                RawMsg::Msg(raw) => {
+                    if !self.handle(raw) {
+                        // UI gone: leave unacked messages to be redelivered.
+                        break;
+                    }
+                }
+            }
+            if self.first_pending.is_some_and(|t| t.elapsed() >= SPOOL_FLUSH) && !self.flush() {
+                break;
+            }
+        }
+        self.flush();
+    }
+
+    /// Returns `false` once the UI side is gone.
+    fn handle(&mut self, Raw { kind, msg, ack }: Raw) -> bool {
+        let i = kind.index();
+        if let Some(record) = self.processor.process(kind, &msg, &self.settings[i], &self.stats[i]) {
+            let spooled = kind == FlowKind::Browse && self.spool_record(record.clone());
+            if !spooled && !self.em.record(target_of(kind), record) {
+                return false;
+            }
+        }
+        // Report "processed" only after the record reached the UI or the spool
+        // (or was excluded on purpose): consumers ack, browsers refill their window.
+        if let (Some(flow), Some(id)) = (ack.get().and_then(Weak::upgrade), msg.msg_id) {
+            if let Err(e) = flow.processed(id) {
+                tracing::warn!(error = %e, msg_id = id, ?kind, "processed notification failed");
+            }
+        }
+        true
+    }
+
+    /// Append to the spool; `false` when there is no spool (caller falls back
+    /// to an in-memory record).
+    fn spool_record(&mut self, record: Record) -> bool {
+        let Some(writer) = self.spool.as_mut() else { return false };
+        match writer.append(&record) {
+            Ok(appended) => {
+                if let Some(through) = appended.evicted_through {
+                    // Publish rows of the evicted segments first, then the eviction.
+                    self.flush();
+                    self.em.emit(SessionEvent::SpoolEvicted { through_segment: through });
+                }
+                self.pending.push(SpoolRow { entry: appended.entry, record: Arc::new(record) });
+                self.first_pending.get_or_insert_with(Instant::now);
+                if self.pending.len() >= SPOOL_BATCH {
+                    self.flush();
+                }
+                true
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "spool write failed; falling back to memory");
+                self.flush();
+                self.spool = None;
+                self.em.record(LogTarget::Browse, Record::error(format!("Spool write failed, keeping messages in memory: {e}")));
+                false
+            }
+        }
+    }
+
+    /// Flush the file, then publish pending rows. `false` once the UI is gone.
+    fn flush(&mut self) -> bool {
+        self.first_pending = None;
+        if self.pending.is_empty() {
+            return true;
+        }
+        if let Some(w) = self.spool.as_mut() {
+            if let Err(e) = w.flush() {
+                tracing::error!(error = %e, "spool flush failed");
+            }
+        }
+        self.em.emit(SessionEvent::Spooled { rows: std::mem::take(&mut self.pending) })
     }
 }
 
@@ -457,5 +617,49 @@ mod tests {
         // 3 seeded + 1 sent, minus the excluded TESTID message.
         assert_eq!(browsed, 3);
         assert_eq!(h.stats(FlowKind::Browse).excluded.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn browse_spools_to_disk_and_cleans_up() {
+        let base = std::env::temp_dir().join(format!("session-spool-{}", std::process::id()));
+        let info = ConnectionInfo { alias: "t".into(), ..Default::default() };
+        let cfg = SessionConfig {
+            spool: Some(SpoolConfig { base_dir: base.clone(), segment_bytes: 1 << 20, max_bytes: 1 << 30 }),
+        };
+        let h = SessionHandle::spawn_with(Arc::new(MockConnector::isolated()), info, Arc::new(|| {}), cfg);
+        wait_for(&h, |e| matches!(e, SessionEvent::State(ConnState::Connected)));
+        h.start_flow(FlowKind::Browse, "DEV/QUEUE");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (mut files, mut rows) = (None, Vec::new());
+        while rows.is_empty() && Instant::now() < deadline {
+            for ev in h.drain(1000) {
+                match ev {
+                    SessionEvent::SpoolStarted { files: f } => files = Some(f),
+                    SessionEvent::Spooled { rows: r } => rows.extend(r),
+                    SessionEvent::Record { target: LogTarget::Browse, .. } => panic!("browse record bypassed the spool"),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let files = files.expect("SpoolStarted");
+        // 3 seeded messages, no exclude patterns configured.
+        assert_eq!(rows.len(), 3);
+        let mut reader = crate::spool::SpoolReader::new(files.clone());
+        for row in &rows {
+            let back = reader.read(&row.entry).unwrap();
+            assert_eq!(back.content, row.record.content);
+            assert_eq!(back.formatted, row.record.formatted);
+            assert!(back.formatted, "format_json is on by default");
+        }
+        let dir = files.dir().to_path_buf();
+        assert!(dir.exists());
+        drop((reader, rows, files, h));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while dir.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!dir.exists(), "spool directory must be deleted after the session ends");
+        let _ = std::fs::remove_dir_all(base);
     }
 }

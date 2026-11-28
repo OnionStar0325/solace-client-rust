@@ -29,9 +29,14 @@ pub type FlowNoticeSink = Arc<dyn Fn(std::result::Result<String, String>) + Send
 pub trait FlowHandle: Send + Sync {
     fn pause(&self) -> Result<()>;
     fn resume(&self) -> Result<()>;
-    /// Remove a consumed message from the queue. Call only after the message
-    /// was processed; unacked messages are redelivered. No-op for browsers.
-    fn ack(&self, msg_id: u64) -> Result<()>;
+    /// Report a message as fully processed (shown, written or excluded).
+    ///
+    /// * consumer: acknowledges it, i.e. removes it from the queue; unacked
+    ///   messages are redelivered, never lost;
+    /// * browser: never removes anything, but re-opens the flow window
+    ///   (browser windows shrink with every delivered message and the broker
+    ///   stops after one window otherwise).
+    fn processed(&self, msg_id: u64) -> Result<()>;
 }
 
 /// An established broker session. Thread-safe: sends may run on one thread

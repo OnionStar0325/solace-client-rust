@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Align, Layout, RichText};
 use solace_core::{AliasList, AppConfig, ConnectionInfo};
-use solace_engine::{ConnState, Connector, FlowKind, LogTarget, Notify, SessionEvent, SessionHandle};
+use solace_engine::spool::SpoolConfig;
+use solace_engine::{ConnState, Connector, FlowKind, LogTarget, Notify, SessionConfig, SessionEvent, SessionHandle};
 
 use crate::dialogs::queue_list::{QueueListDialog, QueueTarget};
 use crate::{theme, widgets};
@@ -54,6 +55,7 @@ pub struct SessionTab {
     connector: Arc<dyn Connector>,
     notify: Notify,
     handle: SessionHandle,
+    session_config: SessionConfig,
     pub state: ConnState,
     pub mode: Mode,
     exchange: ExchangeView,
@@ -72,16 +74,18 @@ impl SessionTab {
         notify: Notify,
         config: &AppConfig,
     ) -> Self {
-        let handle = SessionHandle::spawn(connector.clone(), info.clone(), notify.clone());
+        let session_config = SessionConfig { spool: config.spool_enabled.then(|| SpoolConfig::from_app(config)) };
+        let handle = SessionHandle::spawn_with(connector.clone(), info.clone(), notify.clone(), session_config.clone());
         let base = egui::Id::new(("tab", id));
         Self {
             exchange: ExchangeView::new(base.with("exchange"), &info, config.max_records),
-            browse: BrowseView::new(base.with("browse"), &info, config.max_records),
+            browse: BrowseView::new(base.with("browse"), &info, config),
             queues: QueueListDialog::new(base.with("queues")),
             info,
             connector,
             notify,
             handle,
+            session_config,
             state: ConnState::Connecting,
             mode,
             unseen: [0; 2],
@@ -94,7 +98,12 @@ impl SessionTab {
     }
 
     fn reconnect(&mut self) {
-        self.handle = SessionHandle::spawn(self.connector.clone(), self.info.clone(), self.notify.clone());
+        self.handle = SessionHandle::spawn_with(
+            self.connector.clone(),
+            self.info.clone(),
+            self.notify.clone(),
+            self.session_config.clone(),
+        );
         self.state = ConnState::Connecting;
         self.exchange.reset_flow();
         self.browse.reset_flow();
@@ -133,6 +142,14 @@ impl SessionTab {
                     }
                 }
                 SessionEvent::SendFinished { ticket, .. } => self.exchange.on_send_finished(ticket),
+                SessionEvent::SpoolStarted { files } => self.browse.on_spool_started(files),
+                SessionEvent::Spooled { rows } => {
+                    if self.mode != Mode::Browse {
+                        self.unseen[1] += rows.len();
+                    }
+                    self.browse.log.push_spooled(rows);
+                }
+                SessionEvent::SpoolEvicted { through_segment } => self.browse.log.evict_through(through_segment),
             }
         }
         self.handle.has_pending()

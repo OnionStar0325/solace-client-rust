@@ -77,10 +77,11 @@ pub fn run(env: &Env, args: FlowArgs, kind: FlowKind) -> Result<ExitCode> {
                     print_record(&mut out, args.output, &msg, record)?;
                     out.flush()?;
                 }
-                // Ack (remove) only what was printed or excluded on purpose;
-                // messages still in the flow window stay on the queue.
+                // Consume: ack (remove) only what was printed or excluded on
+                // purpose; messages still in the flow window stay on the queue.
+                // Browse: keeps the browser window open (nothing is removed).
                 if let Some(id) = msg.msg_id {
-                    flow.ack(id)?;
+                    flow.processed(id)?;
                 }
                 if record.is_some() {
                     printed += 1;

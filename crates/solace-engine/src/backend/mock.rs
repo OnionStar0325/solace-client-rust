@@ -299,7 +299,7 @@ impl FlowHandle for MockFlow {
         Ok(())
     }
 
-    fn ack(&self, msg_id: u64) -> Result<()> {
+    fn processed(&self, msg_id: u64) -> Result<()> {
         if self.sub.kind == FlowKind::Consume {
             if let Some(q) = self.broker.queues.lock().unwrap().get_mut(&self.sub.queue) {
                 q.retain(|m| m.id != msg_id);
@@ -361,7 +361,7 @@ mod tests {
         flow.resume().unwrap();
         let got: Vec<InboundMessage> = rx.try_iter().collect();
         assert_eq!(got.len(), 3);
-        flow.ack(got[0].msg_id.unwrap()).unwrap();
+        flow.processed(got[0].msg_id.unwrap()).unwrap();
         assert_eq!(connector.broker.queues.lock().unwrap()["DEV/QUEUE"].len(), 2, "unacked stay spooled");
     }
 

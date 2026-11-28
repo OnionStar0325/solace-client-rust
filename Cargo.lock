@@ -2655,9 +2655,11 @@ dependencies = [
 name = "solace-core"
 version = "0.2.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "chrono",
  "dirs",
+ "memchr",
  "rand",
  "regex",
  "serde",

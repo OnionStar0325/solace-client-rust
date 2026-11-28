@@ -1,6 +1,7 @@
 //! Real broker backend on top of the `solclient` crate.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
@@ -193,28 +194,49 @@ impl Connection for SolclientConnection {
                 other => notices(Ok(format!("{other:?}"))),
             },
         )?;
-        Ok(Box::new(SolclientFlow { flow, browse: kind == FlowKind::Browse }))
+        Ok(Box::new(SolclientFlow {
+            flow,
+            browse: kind == FlowKind::Browse,
+            paused: AtomicBool::new(true),
+            since_start: AtomicU32::new(0),
+        }))
     }
 }
+
+/// Browser window refill threshold (window is 255).
+const BROWSE_REFILL: u32 = 128;
 
 struct SolclientFlow {
     flow: Flow,
     browse: bool,
+    /// Set by `pause`; a paused browser is not refilled.
+    paused: AtomicBool,
+    /// Browsed messages processed since the window was last (re)opened.
+    since_start: AtomicU32,
 }
 
 impl FlowHandle for SolclientFlow {
     fn pause(&self) -> Result<()> {
+        self.paused.store(true, Ordering::SeqCst);
         Ok(self.flow.stop()?)
     }
 
     fn resume(&self) -> Result<()> {
+        self.paused.store(false, Ordering::SeqCst);
+        self.since_start.store(0, Ordering::SeqCst);
         Ok(self.flow.start()?)
     }
 
-    fn ack(&self, msg_id: u64) -> Result<()> {
-        if self.browse {
-            return Ok(());
+    fn processed(&self, msg_id: u64) -> Result<()> {
+        if !self.browse {
+            return Ok(self.flow.ack(msg_id)?);
         }
-        Ok(self.flow.ack(msg_id)?)
+        // Browser: acking would delete the message. Re-open the window instead.
+        let n = self.since_start.fetch_add(1, Ordering::SeqCst) + 1;
+        if n >= BROWSE_REFILL && !self.paused.load(Ordering::SeqCst) {
+            self.since_start.store(0, Ordering::SeqCst);
+            self.flow.start()?;
+        }
+        Ok(())
     }
 }
