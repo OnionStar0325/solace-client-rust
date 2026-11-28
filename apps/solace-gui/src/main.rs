@@ -8,6 +8,7 @@
 mod app;
 mod capture;
 mod dialogs;
+mod font_catalog;
 mod fonts;
 mod message_log;
 mod tab;

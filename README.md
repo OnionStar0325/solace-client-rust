@@ -182,6 +182,11 @@ sqlite3 C:/data/orders.db "select received_at, json_extract(payload,'$.orderId')
 - 언어: **보기 > 언어** 에서 시스템 / English / 한국어 를 고르면 즉시 바뀌고 다음 실행에도 유지됩니다.
   우선순위: `--lang ko` > 저장된 선택 > 시스템 언어(`SOLACE_LANG` 로 덮어쓰기 가능). 이미 표시된 로그 문구는 바뀌지 않습니다.
   CLI 출력은 스크립트 호환을 위해 영어로 유지됩니다.
+- 글꼴: **보기 > 글꼴…** 에서 OS 에 설치된 글꼴 목록으로 UI 글꼴(메뉴·버튼·레이블)과 메시지 글꼴(목록·상세·편집기)을
+  각각 고르고 크기(8–32 pt)를 정합니다. 바꾸는 즉시 미리 보이며 확인 = 유지, 취소/닫기 = 원래대로, 기본값으로 = 내장 글꼴.
+  메시지 글꼴 목록은 고정폭 글꼴만 보이고 “모든 글꼴 표시” 로 전체를 봅니다. 선택은 사용자별 앱 상태에 저장되며
+  (connectioninfo.json 아님) 글꼴 파일 경로를 기억하므로 시작 시 글꼴 스캔이 없습니다. 선택한 글꼴에 없는 글자(예: 한글)는
+  내장 글꼴 → 시스템 CJK 글꼴 순으로 대체되며, 읽을 수 없는 글꼴 파일은 알림 후 기본 글꼴을 씁니다.
 - 언어 추가: `crates/solace-i18n/locales/<코드>.json` (en.json 과 같은 키) 을 만들고 `LANGUAGES` 에 한 줄 추가합니다.
   `cargo test -p solace-i18n` 이 누락 키, 자리표시자(`{name}`) 불일치, 코드에서 쓰는 미정의 키를 검사합니다.
 - 로그: Windows `%LOCALAPPDATA%\solace-client\logs`, Linux `~/.local/share/solace-client/logs`, macOS `~/Library/Application Support/solace-client/logs` (`SOLACE_LOG=debug` 로 상세화).

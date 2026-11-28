@@ -54,8 +54,8 @@ fn perf_dir() -> PathBuf {
 
 fn ctx() -> egui::Context {
     let ctx = egui::Context::default();
-    crate::fonts::install(&ctx);
-    crate::theme::apply(&ctx, true);
+    crate::fonts::install(&ctx, &crate::fonts::FontSettings::default());
+    crate::theme::apply(&ctx, true, &crate::fonts::FontSettings::default());
     ctx
 }
 

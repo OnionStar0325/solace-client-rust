@@ -9,6 +9,7 @@ use solace_core::{paths, AliasList, AppConfig, CollectorConfig, ConnectionInfo};
 use solace_engine::{create_connector, BackendKind, Connector, Notify};
 
 use crate::capture::Capture;
+use crate::dialogs::font::{FontAction, FontDialog};
 use crate::dialogs::new_tab::{NewTabAction, NewTabDialog};
 use crate::dialogs::settings::{affected_tabs, SettingsAction, SettingsDialog, TabChange};
 use crate::tab::{Mode, SessionTab, Shared};
@@ -18,6 +19,8 @@ use solace_i18n::tr;
 const DARK_KEY: &str = "dark-mode";
 /// Chosen UI language code; empty = follow the system.
 const LANGUAGE_KEY: &str = "language";
+/// UI / message font settings (View > Font…).
+const FONTS_KEY: &str = "fonts";
 const TOAST_TIME: Duration = Duration::from_secs(6);
 
 struct Toast {
@@ -42,6 +45,9 @@ pub struct SolaceApp {
     /// Language chosen in View > Language (`None` = system).
     language: Option<String>,
     cjk_font: bool,
+    /// Fonts in use (saved); the dialog previews changes before they are kept.
+    font_settings: crate::fonts::FontSettings,
+    font_dialog: FontDialog,
     toast: Option<Toast>,
     capture: Option<Capture>,
     settings: SettingsDialog,
@@ -57,9 +63,13 @@ struct PendingSave {
 
 impl SolaceApp {
     pub fn new(cc: &eframe::CreationContext<'_>, options: Options) -> Self {
-        let cjk_font = fonts::install(&cc.egui_ctx);
+        let font_settings: crate::fonts::FontSettings =
+            cc.storage.and_then(|s| eframe::get_value(s, FONTS_KEY)).unwrap_or_default();
+        let font_settings = font_settings.sanitized();
+        let installed = fonts::install(&cc.egui_ctx, &font_settings);
+        let cjk_font = installed.cjk;
         let dark = cc.storage.and_then(|s| eframe::get_value(s, DARK_KEY)).unwrap_or(true);
-        theme::apply(&cc.egui_ctx, dark);
+        theme::apply(&cc.egui_ctx, dark, &font_settings);
         // --lang > saved choice > system language.
         let saved: Option<String> =
             cc.storage.and_then(|s| eframe::get_value::<String>(s, LANGUAGE_KEY)).filter(|c| !c.is_empty());
@@ -83,6 +93,8 @@ impl SolaceApp {
             dark,
             language,
             cjk_font,
+            font_settings,
+            font_dialog: FontDialog::default(),
             toast: None,
             capture: Capture::from_env(),
             settings: SettingsDialog::default(),
@@ -91,6 +103,7 @@ impl SolaceApp {
         };
         app.reload_config();
         app.check_font();
+        app.report_font_failures(installed.failed);
         // Spool runs left behind by crashed instances (live runs are touched constantly).
         let spool_base = solace_engine::spool::SpoolConfig::from_app(&app.config).base_dir;
         let removed = solace_engine::spool::cleanup_stale(&spool_base, Duration::from_secs(24 * 3600));
@@ -126,15 +139,20 @@ impl SolaceApp {
                 None => app.toast(tr!("app.alias_undefined", alias = alias), true),
             }
         }
-        app.debug_open();
+        app.debug_open(&cc.egui_ctx);
         app
     }
 
     /// Visual checks with SOLACE_GUI_SCREENSHOT (no clicking available):
     /// `SOLACE_GUI_DEBUG_OPEN=settings` opens Settings, `=confirm` also shows
-    /// the reset confirmation for the open tabs as if their host changed.
-    fn debug_open(&mut self) {
+    /// the reset confirmation for the open tabs as if their host changed,
+    /// `=font` opens View > Font….
+    fn debug_open(&mut self, ctx: &egui::Context) {
         let Ok(what) = std::env::var("SOLACE_GUI_DEBUG_OPEN") else { return };
+        if what == "font" {
+            self.font_dialog.open(&self.font_settings, ctx);
+            return;
+        }
         self.settings.open(self.config_path.as_deref());
         if what == "confirm" {
             let original = self.config.clone();
@@ -153,6 +171,19 @@ impl SolaceApp {
         apply_language(code.as_deref());
         self.language = code;
         self.check_font();
+    }
+
+    /// Install `settings` (preview or kept) and re-apply the text sizes.
+    fn apply_fonts(&mut self, ctx: &egui::Context, settings: &crate::fonts::FontSettings) {
+        let installed = fonts::install(ctx, settings);
+        theme::apply(ctx, self.dark, settings);
+        self.report_font_failures(installed.failed);
+    }
+
+    fn report_font_failures(&mut self, failed: Vec<(String, String)>) {
+        if let Some((name, error)) = failed.into_iter().next() {
+            self.toast(tr!("font.load_failed", name = name, error = error), true);
+        }
     }
 
     /// Hangul needs a system CJK font (egui's bundled fonts have none).
@@ -391,15 +422,19 @@ impl SolaceApp {
             ui.menu_button(tr!("menu.view"), |ui| {
                 if ui.radio(self.dark, tr!("menu.dark")).clicked() {
                     self.dark = true;
-                    theme::apply(ui.ctx(), true);
+                    theme::apply(ui.ctx(), true, self.font_dialog.shown().unwrap_or(&self.font_settings));
                     ui.close_menu();
                 }
                 if ui.radio(!self.dark, tr!("menu.light")).clicked() {
                     self.dark = false;
-                    theme::apply(ui.ctx(), false);
+                    theme::apply(ui.ctx(), false, self.font_dialog.shown().unwrap_or(&self.font_settings));
                     ui.close_menu();
                 }
                 ui.separator();
+                if ui.button(tr!("menu.font")).clicked() {
+                    self.font_dialog.open(&self.font_settings, ui.ctx());
+                    ui.close_menu();
+                }
                 ui.menu_button(tr!("menu.language"), |ui| {
                     let system = solace_i18n::system_language().name;
                     if ui.radio(self.language.is_none(), tr!("menu.language_system", name = system)).clicked() {
@@ -517,7 +552,7 @@ impl SolaceApp {
 }
 
 impl eframe::App for SolaceApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(capture) = &mut self.capture {
             capture.tick(ctx);
         }
@@ -563,6 +598,19 @@ impl eframe::App for SolaceApp {
             }
         }
         self.confirm_settings(ctx);
+        match self.font_dialog.show(ctx) {
+            FontAction::Preview(settings) => self.apply_fonts(ctx, &settings),
+            FontAction::Commit(settings) => {
+                if settings != self.font_settings {
+                    self.font_settings = settings;
+                    // Persist now, not only at the next autosave.
+                    if let Some(storage) = frame.storage_mut() {
+                        eframe::set_value(storage, FONTS_KEY, &self.font_settings);
+                    }
+                }
+            }
+            FontAction::None => {}
+        }
         match self.new_tab.show(ctx, &self.config) {
             NewTabAction::Connect(info, mode) => self.open_tab(info, mode),
             NewTabAction::Save(info) => self.save_profile(info),
@@ -573,6 +621,7 @@ impl eframe::App for SolaceApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, DARK_KEY, &self.dark);
         eframe::set_value(storage, LANGUAGE_KEY, &self.language.clone().unwrap_or_default());
+        eframe::set_value(storage, FONTS_KEY, &self.font_settings);
     }
 }
 

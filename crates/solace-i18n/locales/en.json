@@ -24,6 +24,7 @@
     "view": "View",
     "dark": "Dark",
     "light": "Light",
+    "font": "Font…",
     "language": "Language",
     "language_system": "System ({name})",
     "help": "Help",
@@ -270,5 +271,22 @@
     "send_failed": "Send failed: {error}",
     "request_failed": "Request failed or no reply received: {error}",
     "spool_write_failed": "Spool write failed, keeping messages in memory: {error}"
+  },
+  "font": {
+    "title": "Font",
+    "ui": "UI font",
+    "ui_hint": "Menus, buttons and labels",
+    "message": "Message font",
+    "message_hint": "Message list, detail view and editor",
+    "search": "Search fonts",
+    "default": "(Default)",
+    "size": "Size",
+    "show_all": "Show all fonts",
+    "loading": "Reading installed fonts…",
+    "none_found": "No installed fonts found",
+    "count": "{n} installed font families · monospace fonts in italics in the full list",
+    "preview": "Preview",
+    "reset": "Reset to default",
+    "load_failed": "Cannot use font {name}, using the default: {error}"
   }
 }

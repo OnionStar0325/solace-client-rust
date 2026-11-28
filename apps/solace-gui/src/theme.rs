@@ -83,7 +83,8 @@ pub fn palette_for(dark: bool) -> &'static Palette {
     }
 }
 
-pub fn apply(ctx: &egui::Context, dark: bool) {
+/// Colors for `dark` / light, text sizes from the font settings.
+pub fn apply(ctx: &egui::Context, dark: bool, fonts: &crate::fonts::FontSettings) {
     let p = palette_for(dark);
     let mut style = (*ctx.style()).clone();
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
@@ -103,12 +104,14 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     style.spacing.item_spacing = egui::vec2(GAP, ROW_PAD);
     style.spacing.button_padding = egui::vec2(10.0, 4.0);
     style.spacing.interact_size.y = 24.0;
+    // Heading / small keep their ratio to the body size (18 / 14 / 11.5 by default).
+    let ui = fonts.ui_size;
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(18.0, FontFamily::Proportional)),
-        (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(14.0, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(11.5, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+        (TextStyle::Heading, FontId::new(ui * 18.0 / 14.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(ui, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(ui, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(ui * 11.5 / 14.0, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(fonts.mono_size, FontFamily::Monospace)),
     ]
     .into();
     ctx.set_style(style);

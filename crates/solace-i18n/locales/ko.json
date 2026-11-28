@@ -24,6 +24,7 @@
     "view": "보기",
     "dark": "다크",
     "light": "라이트",
+    "font": "글꼴…",
     "language": "언어",
     "language_system": "시스템 ({name})",
     "help": "도움말",
@@ -270,5 +271,22 @@
     "send_failed": "전송 실패: {error}",
     "request_failed": "요청 실패 또는 응답을 받지 못함: {error}",
     "spool_write_failed": "스풀 쓰기 실패, 메시지를 메모리에 유지합니다: {error}"
+  },
+  "font": {
+    "title": "글꼴",
+    "ui": "UI 글꼴",
+    "ui_hint": "메뉴, 버튼, 레이블",
+    "message": "메시지 글꼴",
+    "message_hint": "메시지 목록, 상세 보기, 편집기",
+    "search": "글꼴 검색",
+    "default": "(기본값)",
+    "size": "크기",
+    "show_all": "모든 글꼴 표시",
+    "loading": "설치된 글꼴을 읽는 중…",
+    "none_found": "설치된 글꼴을 찾지 못했습니다",
+    "count": "설치된 글꼴 {n}개 · 전체 목록에서 고정폭 글꼴은 기울임꼴로 표시",
+    "preview": "미리 보기",
+    "reset": "기본값으로",
+    "load_failed": "글꼴 {name}을(를) 사용할 수 없어 기본 글꼴을 씁니다: {error}"
   }
 }
