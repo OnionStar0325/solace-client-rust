@@ -26,6 +26,7 @@ apps/
     tab/                    세션 탭, exchange(송/수신) 뷰, browse 뷰
     dialogs/                새 세션, 큐 선택(SEMP)
 examples/                   connectioninfo.json, aliases.yaml, 템플릿 예시
+assets/                     앱 아이콘 (원본 SolaceClient 의 icon.ico, MIT — assets/README.md)
 ```
 
 자세한 설계와 성능 개선 내역: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -59,6 +60,8 @@ sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian
 | Linux | `libsolclient.so` |
 
 검색 순서: `--lib` / `SOLCLIENT_LIB` → `connectioninfo.json` 의 `SolclientLibrary` → 실행 파일 폴더 → 작업 폴더 → OS 기본 경로(PATH, `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`).
+`--lib` / `SOLCLIENT_LIB` / `SolclientLibrary` 에는 라이브러리 파일 경로 또는 그 파일이 있는 폴더(예: C API 의 `lib\win-x64`)를 지정할 수 있습니다.
+로드에 실패하면 시도한 경로와 OS 오류(예: 의존 DLL 누락 `os error 126`)를 함께 표시합니다.
 
 브로커 없이 써 보려면 `--mock` (프로세스 내 가짜 브로커: `DEV/QUEUE`, `REPLY/DEV/QUEUE`, 1초마다 메시지가 쌓이는 `DEMO/TICKER`).
 

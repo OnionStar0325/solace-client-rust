@@ -334,7 +334,7 @@ impl SettingsDialog {
             num_row(ui, "Max records", &mut d.max_records, 100..=10_000_000);
             num_row(ui, "Reply timeout (ms)", &mut d.reply_timeout_ms, 100..=600_000);
             num_row(ui, "Request timeout (ms)", &mut d.request_timeout_ms, 100..=600_000);
-            opt_text_row(ui, "solClient library", &mut d.solclient_library, "path of libsolclient (.dll/.so/.dylib)");
+            opt_text_row(ui, "solClient library", &mut d.solclient_library, "libsolclient file or its folder (e.g. .../lib/win-x64)");
             widgets::caption(ui, "Browse spool");
             ui.checkbox(&mut d.spool_enabled, "write browsed messages to a spool file");
             ui.end_row();

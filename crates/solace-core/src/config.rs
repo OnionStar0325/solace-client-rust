@@ -82,7 +82,7 @@ pub struct AppConfig {
     pub reply_timeout_ms: u64,
     /// Timeout of request/reply (`SendRequest`).
     pub request_timeout_ms: u64,
-    /// Explicit path of `libsolclient` (`.dll` / `.so` / `.dylib`).
+    /// `libsolclient` (`.dll` / `.so` / `.dylib`) file, or the folder that contains it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solclient_library: Option<String>,
     /// Browse mode writes received messages to a spool file on disk and keeps

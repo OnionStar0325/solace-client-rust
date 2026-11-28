@@ -56,7 +56,7 @@ impl SolClient {
                     let _ = INSTANCE.set(lib.clone());
                     return Ok(lib);
                 }
-                Err(e) => errors.push(format!("{}: {e}", candidate.display())),
+                Err(e) => errors.push(format!("{}: {}", candidate.display(), describe(&candidate, &e))),
             }
         }
         Err(SolError::Library(format!(
@@ -71,13 +71,28 @@ impl SolClient {
     }
 }
 
+/// A configured location may be the library file itself or the folder that
+/// contains it (e.g. the C API's `lib/win-x64`).
+fn push_configured(out: &mut Vec<PathBuf>, p: &Path) {
+    if p.is_dir() {
+        let found: Vec<PathBuf> = default_library_names().iter().map(|n| p.join(n)).filter(|f| f.is_file()).collect();
+        if found.is_empty() {
+            // Keep the folder so the error names it.
+            out.push(p.to_path_buf());
+        }
+        out.extend(found);
+    } else {
+        out.push(p.to_path_buf());
+    }
+}
+
 fn candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(p) = explicit {
-        out.push(p.to_path_buf());
+        push_configured(&mut out, p);
     }
     if let Some(p) = std::env::var_os("SOLCLIENT_LIB") {
-        out.push(PathBuf::from(p));
+        push_configured(&mut out, Path::new(&p));
     }
     let mut dirs = Vec::new();
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
@@ -99,6 +114,20 @@ fn candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
+/// Error text with the OS reason (libloading's Display hides it on Windows).
+fn describe(path: &Path, e: &libloading::Error) -> String {
+    if path.is_dir() {
+        return format!("is a folder without {}", default_library_names().join(" / "));
+    }
+    let mut text = e.to_string();
+    let mut source = std::error::Error::source(e);
+    while let Some(s) = source {
+        text.push_str(&format!(" ({s})"));
+        source = s.source();
+    }
+    text
+}
+
 fn open(path: &Path) -> std::result::Result<libloading::Library, libloading::Error> {
     #[cfg(windows)]
     {
@@ -113,4 +142,34 @@ fn open(path: &Path) -> std::result::Result<libloading::Library, libloading::Err
     }
     // SAFETY: see above.
     unsafe { libloading::Library::new(path) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_folder_resolves_to_the_library_inside() {
+        let dir = std::env::temp_dir().join(format!("solclient-loader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join(default_library_names()[0]);
+        std::fs::write(&lib, b"not a real library").unwrap();
+
+        let mut out = Vec::new();
+        push_configured(&mut out, &dir);
+        assert_eq!(out, vec![lib.clone()], "folder -> library file inside it");
+
+        let mut out = Vec::new();
+        push_configured(&mut out, &lib);
+        assert_eq!(out, vec![lib.clone()], "file path is used as is");
+
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let mut out = Vec::new();
+        push_configured(&mut out, &empty);
+        assert_eq!(out, vec![empty.clone()], "folder without a library is kept for the error message");
+        let err = open(&empty).unwrap_err();
+        assert!(describe(&empty, &err).contains("is a folder without"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

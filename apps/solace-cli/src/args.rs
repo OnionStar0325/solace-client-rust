@@ -19,7 +19,7 @@ pub struct GlobalArgs {
     /// Path of connectioninfo.json (default: ./, exe dir, user config dir).
     #[arg(long, short = 'c', global = true, env = "SOLACE_CONFIG")]
     pub config: Option<PathBuf>,
-    /// Path of libsolclient (.dll/.so/.dylib).
+    /// libsolclient file (.dll/.so/.dylib) or the folder that contains it.
     #[arg(long, global = true, env = "SOLCLIENT_LIB")]
     pub lib: Option<PathBuf>,
     /// Use the in-process mock broker instead of a real one.

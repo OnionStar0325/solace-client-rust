@@ -18,6 +18,9 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
+/// 256 px entry of `assets/icon.ico` (see `assets/README.md`).
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/icon-256.png");
+
 #[derive(Debug, Parser)]
 #[command(name = "solace-client", version, about = "Solace PubSub+ desktop client")]
 pub struct Options {
@@ -27,7 +30,7 @@ pub struct Options {
     /// Path of aliases.yaml.
     #[arg(long)]
     pub aliases: Option<PathBuf>,
-    /// Path of libsolclient (.dll/.so/.dylib).
+    /// libsolclient file (.dll/.so/.dylib) or the folder that contains it.
     #[arg(long, env = "SOLCLIENT_LIB")]
     pub lib: Option<PathBuf>,
     /// Use the in-process mock broker.
@@ -58,13 +61,18 @@ fn main() -> eframe::Result {
     let options = Options::parse();
     let _log_guard = init_logging();
 
-    let native = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Solace Client")
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([760.0, 480.0]),
-        ..Default::default()
-    };
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("Solace Client")
+        .with_app_id("solace-client")
+        .with_inner_size([1280.0, 820.0])
+        .with_min_inner_size([760.0, 480.0]);
+    // Window / taskbar / dock icon on every OS (the Windows .exe icon is
+    // embedded by build.rs). Same icon as the .NET SolaceClient.
+    match eframe::icon_data::from_png_bytes(APP_ICON_PNG) {
+        Ok(icon) => viewport = viewport.with_icon(std::sync::Arc::new(icon)),
+        Err(e) => tracing::warn!(error = %e, "cannot decode the application icon"),
+    }
+    let native = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "Solace Client",
         native,
@@ -83,4 +91,14 @@ fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer).with_ansi(false).init();
     tracing::info!(dir = %dir.display(), "logging started");
     Some(guard)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn app_icon_decodes() {
+        let icon = eframe::icon_data::from_png_bytes(super::APP_ICON_PNG).unwrap();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
 }
