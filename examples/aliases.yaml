@@ -1,0 +1,9 @@
+# Type the alias in the editor and press Space or Enter to expand it.
+- Alias: tst
+  Keyword: TestKeyword
+- Alias: hdr
+  Keyword: |
+    {
+      "HEADER": { "SENT_AT": "${TimeKey}" },
+      "BODY": {}
+    }

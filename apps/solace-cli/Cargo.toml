@@ -1,0 +1,22 @@
+[package]
+name = "solace-cli"
+description = "Command-line Solace client: send templates, request/reply, browse, consume, list queues"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "solace-cli"
+path = "src/main.rs"
+
+[dependencies]
+solace-core.workspace = true
+solace-engine.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+chrono.workspace = true
+crossbeam-channel.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

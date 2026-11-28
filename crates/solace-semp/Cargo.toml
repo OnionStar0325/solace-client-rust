@@ -1,0 +1,12 @@
+[package]
+name = "solace-semp"
+description = "SEMP v2 monitor client (queue listing)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true

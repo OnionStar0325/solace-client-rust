@@ -1,0 +1,220 @@
+//! Real broker backend on top of the `solclient` crate.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result};
+use chrono::Local;
+use crossbeam_channel::bounded;
+use solace_core::ConnectionInfo;
+use solace_semp::{QueueInfo, SempClient};
+use solclient::{
+    AckMode, Context, DestinationKind, Flow, FlowEvent, FlowOptions, MessageView, OutMessage, Session,
+    SessionEvent, SessionOptions, SolClient,
+};
+
+use super::{Connection, Connector, FlowHandle, FlowNoticeSink, MessageSink, StateSink};
+use crate::model::{
+    ConnState, DestKind, Destination, FlowKind, InboundMessage, PayloadEncoding, RequestSpec, SendOutcome,
+    SendSpec,
+};
+
+pub struct SolclientConnector {
+    library: Option<PathBuf>,
+}
+
+impl SolclientConnector {
+    pub fn new(library: Option<PathBuf>) -> Self {
+        Self { library }
+    }
+
+    fn lib(&self) -> Result<Arc<SolClient>> {
+        Ok(SolClient::load(self.library.as_deref())?)
+    }
+}
+
+impl Connector for SolclientConnector {
+    fn describe(&self) -> String {
+        match self.lib() {
+            Ok(lib) => format!("solClient ({})", lib.path()),
+            Err(_) => "solClient (library not loaded)".into(),
+        }
+    }
+
+    fn connect(&self, info: &ConnectionInfo, on_state: StateSink) -> Result<Arc<dyn Connection>> {
+        info.validate()?;
+        let lib = self.lib()?;
+        // One context (= one I/O thread) per connection isolates tabs from each other.
+        let ctx = Context::new(&lib)?;
+        let opts = SessionOptions {
+            host: info.host_name.clone(),
+            vpn: info.vpn_name.clone(),
+            user: info.user_name.clone(),
+            password: info.password.clone(),
+            ..SessionOptions::default()
+        };
+        let state = on_state.clone();
+        let session = Session::create(&ctx, &opts, move |ev| match ev {
+            // Initial connect is reported by the session actor when `connect()` returns.
+            SessionEvent::Up => {}
+            SessionEvent::Reconnecting => state(ConnState::Reconnecting),
+            SessionEvent::Reconnected => state(ConnState::Connected),
+            SessionEvent::Down(why) => state(ConnState::Disconnected(why)),
+            SessionEvent::ConnectFailed(why) => state(ConnState::Failed(why)),
+            SessionEvent::RejectedMessage(why) => tracing::warn!(%why, "message rejected"),
+            SessionEvent::Other { code, info } => tracing::debug!(code, %info, "session event"),
+        })?;
+        tracing::info!(user = %info.user_name, vpn = %info.vpn_name, host = %info.host_name, "connecting");
+        session.connect()?;
+        Ok(Arc::new(SolclientConnection { session }))
+    }
+
+    fn list_queues(&self, info: &ConnectionInfo) -> Result<Vec<QueueInfo>> {
+        anyhow::ensure!(!info.semp_host_name.is_empty(), "SEMPHostName is not configured");
+        SempClient::new(&info.semp_host_name, &info.user_name, &info.password).list_queues(&info.vpn_name)
+    }
+}
+
+struct SolclientConnection {
+    session: Session,
+}
+
+fn dest_kind(kind: DestKind) -> DestinationKind {
+    match kind {
+        DestKind::Queue => DestinationKind::Queue,
+        DestKind::Topic => DestinationKind::Topic,
+    }
+}
+
+fn to_destination((kind, name): (DestinationKind, String)) -> Destination {
+    match kind {
+        DestinationKind::Queue | DestinationKind::TempQueue => Destination::queue(name),
+        DestinationKind::Topic | DestinationKind::TempTopic => Destination::topic(name),
+    }
+}
+
+fn inbound(view: &MessageView<'_>) -> InboundMessage {
+    InboundMessage {
+        msg_id: view.msg_id(),
+        correlation_id: view.correlation_id(),
+        destination: view.destination().map(to_destination),
+        reply_to: view.reply_to().map(to_destination),
+        payload: view.payload().into_text(),
+        sender_timestamp_ms: view.sender_timestamp_ms(),
+        received_at: Local::now(),
+    }
+}
+
+impl SolclientConnection {
+    fn build(&self, dest: &Destination, payload: &str, encoding: PayloadEncoding, persistent: bool) -> Result<OutMessage> {
+        anyhow::ensure!(!dest.name.trim().is_empty(), "destination is empty");
+        let mut msg = OutMessage::new(self.session.library())?;
+        msg.set_destination(dest_kind(dest.kind), &dest.name)?;
+        msg.set_persistent(persistent)?;
+        match encoding {
+            PayloadEncoding::SdtStream => msg.set_stream_bytes(payload.as_bytes())?,
+            PayloadEncoding::Binary => msg.set_binary(payload.as_bytes())?,
+        }
+        Ok(msg)
+    }
+}
+
+impl Connection for SolclientConnection {
+    fn send(&self, spec: &SendSpec) -> Result<SendOutcome> {
+        let mut msg = self.build(&spec.destination, &spec.payload, spec.encoding, spec.persistent)?;
+        let Some(reply) = spec.reply.as_ref().filter(|r| !r.queue.is_empty()) else {
+            self.session.send(&msg)?;
+            return Ok(SendOutcome::Sent);
+        };
+
+        // Reply listening: bind a selector flow on the reply queue *before*
+        // sending, so a fast reply cannot be missed. All of this runs on the
+        // session's sender thread; the UI never blocks.
+        let correlation = uuid::Uuid::new_v4().to_string();
+        msg.set_correlation_id(&correlation)?;
+        msg.set_reply_to(DestinationKind::Queue, &reply.queue)?;
+        let (tx, rx) = bounded::<InboundMessage>(1);
+        let mut opts = FlowOptions::consume(&reply.queue);
+        opts.selector = Some(format!("JMSCorrelationID = '{correlation}'"));
+        opts.window_size = 1;
+        // The callback fully handles the (single) reply, so ack right away.
+        opts.ack = AckMode::ClientAfterCallback;
+        let flow = self
+            .session
+            .create_flow(
+                &opts,
+                move |view| {
+                    let _ = tx.try_send(inbound(view));
+                },
+                |ev| tracing::debug!(?ev, "reply flow event"),
+            )
+            .with_context(|| format!("cannot bind reply queue {}", reply.queue))?;
+        self.session.send(&msg)?;
+        let outcome = match rx.recv_timeout(reply.timeout) {
+            Ok(m) => SendOutcome::Replied(m),
+            Err(_) => SendOutcome::NoReply,
+        };
+        drop(flow);
+        Ok(outcome)
+    }
+
+    fn request(&self, spec: &RequestSpec) -> Result<InboundMessage> {
+        let msg = self.build(&spec.destination, &spec.payload, spec.encoding, false)?;
+        let timeout = u32::try_from(spec.timeout.as_millis()).unwrap_or(u32::MAX);
+        let reply = self.session.send_request(&msg, timeout).map_err(|e| {
+            if e.is_timeout() {
+                anyhow::anyhow!("no reply from {} within {timeout} ms", spec.destination)
+            } else {
+                anyhow::Error::new(e)
+            }
+        })?;
+        Ok(inbound(&reply.view()))
+    }
+
+    fn open_flow(
+        &self,
+        kind: FlowKind,
+        queue: &str,
+        sink: MessageSink,
+        notices: FlowNoticeSink,
+    ) -> Result<Box<dyn FlowHandle>> {
+        anyhow::ensure!(!queue.trim().is_empty(), "queue name is empty");
+        let mut opts = match kind {
+            FlowKind::Browse => FlowOptions::browse(queue),
+            FlowKind::Consume => FlowOptions::consume(queue),
+        };
+        opts.start = false;
+        let flow = self.session.create_flow(
+            &opts,
+            move |view| sink(inbound(view)),
+            move |ev| match ev {
+                FlowEvent::Down(why) | FlowEvent::BindFailed(why) => notices(Err(why)),
+                FlowEvent::SessionDown => notices(Err("session down".into())),
+                other => notices(Ok(format!("{other:?}"))),
+            },
+        )?;
+        Ok(Box::new(SolclientFlow { flow, browse: kind == FlowKind::Browse }))
+    }
+}
+
+struct SolclientFlow {
+    flow: Flow,
+    browse: bool,
+}
+
+impl FlowHandle for SolclientFlow {
+    fn pause(&self) -> Result<()> {
+        Ok(self.flow.stop()?)
+    }
+
+    fn resume(&self) -> Result<()> {
+        Ok(self.flow.start()?)
+    }
+
+    fn ack(&self, msg_id: u64) -> Result<()> {
+        if self.browse {
+            return Ok(());
+        }
+        Ok(self.flow.ack(msg_id)?)
+    }
+}

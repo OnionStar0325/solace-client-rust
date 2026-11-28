@@ -1,0 +1,30 @@
+{
+  "ConnInfoList": [
+    {
+      "Alias": "Local",
+      "HostName": "tcp://localhost:55555",
+      "VPNName": "default",
+      "QueueName": "DEV/QUEUE",
+      "UserName": "admin",
+      "Password": "admin",
+      "SEMPHostName": "http://localhost:8080",
+      "ReplyQueueName": "REPLY/DEV/QUEUE"
+    },
+    {
+      "Alias": "Staging",
+      "HostName": "tcps://staging.example.com:55443",
+      "VPNName": "stg",
+      "QueueName": "STG/QUEUE",
+      "UserName": "client",
+      "Password": "change-me",
+      "SEMPHostName": "https://staging.example.com:943",
+      "ReplyQueueName": "STG/REPLY",
+      "ExcludePatterns": ["\"HEARTBEAT\""]
+    }
+  ],
+  "TimeKeyVariable": "TimeKey",
+  "ExcludePatterns": ["\"TESTID\""],
+  "MaxRecords": 5000,
+  "ReplyTimeoutMs": 5000,
+  "RequestTimeoutMs": 5000
+}

@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+*.pdb
+
+# local runtime files
+/connectioninfo.json
+/aliases.yaml
+/logs/
+libsolclient*.dll
+libsolclient*.so*
+libsolclient*.dylib

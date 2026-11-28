@@ -1,0 +1,201 @@
+//! One tab = one broker session. Each tab owns a send/receive view and a
+//! browse view; both stay alive while the other mode is shown, so a browse
+//! keeps streaming in the background.
+
+mod browse;
+mod exchange;
+
+use std::sync::Arc;
+
+use eframe::egui::{self, Align, Layout, RichText};
+use solace_core::{AliasList, AppConfig, ConnectionInfo};
+use solace_engine::{ConnState, Connector, FlowKind, LogTarget, Notify, SessionEvent, SessionHandle};
+
+use crate::dialogs::queue_list::{QueueListDialog, QueueTarget};
+use crate::{theme, widgets};
+
+use browse::BrowseView;
+use exchange::ExchangeView;
+
+/// Max events handled per tab per frame; the rest waits for the next frame.
+const EVENTS_PER_FRAME: usize = 4_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Send messages, see replies and consumed messages.
+    Exchange,
+    /// Non-destructive queue browsing.
+    Browse,
+}
+
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Exchange => "Send / Receive",
+            Mode::Browse => "Browse",
+        }
+    }
+}
+
+/// Read-only app state the views need.
+pub struct Shared<'a> {
+    pub config: &'a AppConfig,
+    pub aliases: &'a AliasList,
+}
+
+/// What a view asks its tab to do.
+pub enum ViewAction {
+    None,
+    PickQueue(QueueTarget),
+}
+
+pub struct SessionTab {
+    info: ConnectionInfo,
+    connector: Arc<dyn Connector>,
+    notify: Notify,
+    handle: SessionHandle,
+    pub state: ConnState,
+    pub mode: Mode,
+    exchange: ExchangeView,
+    browse: BrowseView,
+    queues: QueueListDialog,
+    unseen: [usize; 2],
+    auto_browse: bool,
+}
+
+impl SessionTab {
+    pub fn new(
+        id: u64,
+        info: ConnectionInfo,
+        mode: Mode,
+        connector: Arc<dyn Connector>,
+        notify: Notify,
+        config: &AppConfig,
+    ) -> Self {
+        let handle = SessionHandle::spawn(connector.clone(), info.clone(), notify.clone());
+        let base = egui::Id::new(("tab", id));
+        Self {
+            exchange: ExchangeView::new(base.with("exchange"), &info, config.max_records),
+            browse: BrowseView::new(base.with("browse"), &info, config.max_records),
+            queues: QueueListDialog::new(base.with("queues")),
+            info,
+            connector,
+            notify,
+            handle,
+            state: ConnState::Connecting,
+            mode,
+            unseen: [0; 2],
+            auto_browse: mode == Mode::Browse,
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        self.info.display_name()
+    }
+
+    fn reconnect(&mut self) {
+        self.handle = SessionHandle::spawn(self.connector.clone(), self.info.clone(), self.notify.clone());
+        self.state = ConnState::Connecting;
+        self.exchange.reset_flow();
+        self.browse.reset_flow();
+    }
+
+    /// Apply pending session events. Returns `true` if more are queued.
+    pub fn pump(&mut self) -> bool {
+        for ev in self.handle.drain(EVENTS_PER_FRAME) {
+            match ev {
+                SessionEvent::State(s) => {
+                    let text = match &s {
+                        ConnState::Failed(why) | ConnState::Disconnected(why) => format!("{}: {why}", s.label()),
+                        other => other.label().to_string(),
+                    };
+                    let record = Arc::new(match s {
+                        ConnState::Failed(_) | ConnState::Disconnected(_) => solace_engine::Record::error(text),
+                        _ => solace_engine::Record::info(text),
+                    });
+                    self.exchange.log.push(record.clone());
+                    self.browse.log.push(record);
+                    if s.is_connected() && std::mem::take(&mut self.auto_browse) {
+                        self.browse.auto_start(&self.handle);
+                    }
+                    self.state = s;
+                }
+                SessionEvent::Flow { kind: FlowKind::Browse, state, queue } => self.browse.on_flow(state, queue),
+                SessionEvent::Flow { kind: FlowKind::Consume, state, queue } => self.exchange.on_flow(state, queue),
+                SessionEvent::Record { target, record } => {
+                    let (log, idx, mode) = match target {
+                        LogTarget::Exchange => (&mut self.exchange.log, 0, Mode::Exchange),
+                        LogTarget::Browse => (&mut self.browse.log, 1, Mode::Browse),
+                    };
+                    log.push(record);
+                    if self.mode != mode {
+                        self.unseen[idx] += 1;
+                    }
+                }
+                SessionEvent::SendFinished { ticket, .. } => self.exchange.on_send_finished(ticket),
+            }
+        }
+        self.handle.has_pending()
+    }
+
+    pub fn focus_search(&mut self) {
+        match self.mode {
+            Mode::Exchange => self.exchange.log.focus_search(),
+            Mode::Browse => self.browse.log.focus_search(),
+        }
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, shared: &Shared<'_>) {
+        self.header(ui);
+        let action = match self.mode {
+            Mode::Exchange => self.exchange.ui(ui, &self.handle, shared, self.state.is_connected()),
+            Mode::Browse => self.browse.ui(ui, &self.handle, self.state.is_connected()),
+        };
+        if let ViewAction::PickQueue(target) = action {
+            self.queues.open(target, self.connector.clone(), self.info.clone(), self.notify.clone());
+        }
+    }
+
+    /// Floating windows owned by this tab.
+    pub fn windows(&mut self, ctx: &egui::Context) {
+        if let Some((target, queue)) = self.queues.show(ctx, self.info.display_name()) {
+            match target {
+                QueueTarget::SendDestination => self.exchange.set_destination_queue(queue),
+                QueueTarget::ConsumeQueue => self.exchange.set_consume_queue(queue),
+                QueueTarget::BrowseQueue => self.browse.set_queue(queue),
+            }
+        }
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui) {
+        let p = theme::palette(ui);
+        widgets::toolbar(ui, |ui| {
+            let labels: Vec<String> = [Mode::Exchange, Mode::Browse]
+                .iter()
+                .zip(self.unseen)
+                .map(|(m, n)| if n > 0 { format!("{} ({n})", m.label()) } else { m.label().to_string() })
+                .collect();
+            if widgets::segmented(ui, &mut self.mode, &[(Mode::Exchange, &labels[0]), (Mode::Browse, &labels[1])]) {
+                self.unseen[match self.mode {
+                    Mode::Exchange => 0,
+                    Mode::Browse => 1,
+                }] = 0;
+            }
+            ui.separator();
+            let status = widgets::status(ui, theme::conn_color(p, &self.state), self.state.label());
+            if let ConnState::Failed(why) | ConnState::Disconnected(why) = &self.state {
+                status.on_hover_text(why);
+            }
+            ui.label(
+                RichText::new(format!("{}@{} · {}", self.info.user_name, self.info.vpn_name, self.info.host_name))
+                    .color(p.text_dim),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let can_reconnect = matches!(self.state, ConnState::Failed(_) | ConnState::Disconnected(_));
+                if widgets::button(ui, "Reconnect", can_reconnect).clicked() {
+                    self.reconnect();
+                }
+            });
+        });
+    }
+}

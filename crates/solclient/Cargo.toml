@@ -1,0 +1,11 @@
+[package]
+name = "solclient"
+description = "Minimal safe wrapper over the Solace C API (libsolclient), loaded at runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libloading.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

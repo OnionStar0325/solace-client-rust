@@ -1,0 +1,6 @@
+{
+  "Message": [
+    "{\n  \"ITEM\": \"${1}\",\n  \"SENT_AT\": \"${TimeKey}\",\n  \"SLOT\": $[1,2,3]\n}",
+    "{\n  \"ITEM\": \"${2}\",\n  \"SENT_AT\": \"${TimeKey}\"\n}"
+  ]
+}

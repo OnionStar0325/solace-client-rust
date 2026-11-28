@@ -1,0 +1,284 @@
+//! Send / receive mode: message editor, publish or request, reply listening,
+//! optional queue consumer, and the exchange log.
+
+use std::time::Duration;
+
+use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, KeyboardShortcut, Modifiers, RichText};
+use solace_core::template::{self, RenderContext};
+use solace_core::{content, ConnectionInfo, History};
+use solace_engine::{
+    DestKind, Destination, FlowKind, FlowState, PayloadEncoding, ReplySpec, RequestSpec, SendSpec, SessionHandle,
+};
+
+use super::{Shared, ViewAction};
+use crate::dialogs::queue_list::QueueTarget;
+use crate::message_log::{LogAction, MessageLog};
+use crate::{theme, widgets};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendMode {
+    Publish,
+    Request,
+}
+
+pub struct ExchangeView {
+    id: egui::Id,
+    time_key: Option<String>,
+    dest_kind: DestKind,
+    dest: String,
+    reply_queue: String,
+    listen_reply: bool,
+    send_mode: SendMode,
+    persistent: bool,
+    encoding: PayloadEncoding,
+    editor: String,
+    history: History<String>,
+    pending: Option<u64>,
+    consume_queue: String,
+    consume_state: FlowState,
+    pub log: MessageLog,
+}
+
+impl ExchangeView {
+    pub fn new(id: egui::Id, info: &ConnectionInfo, capacity: usize) -> Self {
+        Self {
+            id,
+            time_key: info.time_key_variable.clone(),
+            dest_kind: DestKind::Queue,
+            dest: info.queue_name.clone(),
+            reply_queue: info.reply_queue_name.clone(),
+            listen_reply: false,
+            send_mode: SendMode::Publish,
+            persistent: true,
+            encoding: PayloadEncoding::SdtStream,
+            editor: String::new(),
+            history: History::new(200),
+            pending: None,
+            consume_queue: info.reply_queue_name.clone(),
+            consume_state: FlowState::Idle,
+            log: MessageLog::new(id.with("log"), capacity),
+        }
+    }
+
+    pub fn reset_flow(&mut self) {
+        self.consume_state = FlowState::Idle;
+        self.pending = None;
+    }
+
+    pub fn on_flow(&mut self, state: FlowState, queue: String) {
+        if let FlowState::Failed(why) = &state {
+            self.log.push(std::sync::Arc::new(solace_engine::Record::error(format!("Consume {queue}: {why}"))));
+        }
+        self.consume_state = state;
+    }
+
+    pub fn on_send_finished(&mut self, ticket: u64) {
+        if self.pending == Some(ticket) {
+            self.pending = None;
+        }
+    }
+
+    pub fn set_destination_queue(&mut self, queue: String) {
+        self.dest_kind = DestKind::Queue;
+        self.dest = queue;
+    }
+
+    pub fn set_consume_queue(&mut self, queue: String) {
+        self.consume_queue = queue;
+    }
+
+    fn send(&mut self, handle: &SessionHandle, shared: &Shared<'_>) {
+        let ctx = RenderContext::new(&[], self.time_key.as_deref());
+        let payload = template::render(&self.editor, &ctx, &mut rand::thread_rng());
+        self.history.push(self.editor.clone());
+        let destination = Destination { kind: self.dest_kind, name: self.dest.trim().to_string() };
+        let ticket = match self.send_mode {
+            SendMode::Publish => handle.send(SendSpec {
+                destination,
+                payload,
+                encoding: self.encoding,
+                persistent: self.persistent,
+                reply: (self.listen_reply && !self.reply_queue.trim().is_empty()).then(|| ReplySpec {
+                    queue: self.reply_queue.trim().to_string(),
+                    timeout: Duration::from_millis(shared.config.reply_timeout_ms),
+                }),
+            }),
+            SendMode::Request => handle.request(RequestSpec {
+                destination,
+                payload,
+                encoding: self.encoding,
+                timeout: Duration::from_millis(shared.config.request_timeout_ms),
+            }),
+        };
+        self.pending = Some(ticket);
+        self.log.auto_scroll = true;
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, handle: &SessionHandle, shared: &Shared<'_>, connected: bool) -> ViewAction {
+        let mut action = ViewAction::None;
+        let p = theme::palette(ui);
+
+        widgets::toolbar(ui, |ui| {
+            widgets::segmented(ui, &mut self.dest_kind, &[(DestKind::Queue, "Queue"), (DestKind::Topic, "Topic")]);
+            ui.add(egui::TextEdit::singleline(&mut self.dest).desired_width(theme::FIELD_W).hint_text("destination"));
+            if ui.button("…").on_hover_text("Pick a queue (SEMP)").clicked() {
+                action = ViewAction::PickQueue(QueueTarget::SendDestination);
+            }
+            ui.separator();
+            widgets::segmented(ui, &mut self.send_mode, &[(SendMode::Publish, "Publish"), (SendMode::Request, "Request")]);
+            ui.add_enabled(self.send_mode == SendMode::Publish, egui::Checkbox::new(&mut self.persistent, "Persistent"));
+            egui::ComboBox::from_id_salt(self.id.with("encoding"))
+                .selected_text(self.encoding.label())
+                .show_ui(ui, |ui| {
+                    for e in [PayloadEncoding::SdtStream, PayloadEncoding::Binary] {
+                        ui.selectable_value(&mut self.encoding, e, e.label());
+                    }
+                });
+        });
+        widgets::toolbar(ui, |ui| {
+            let publish = self.send_mode == SendMode::Publish;
+            ui.add_enabled(publish, egui::Checkbox::new(&mut self.listen_reply, "Listen reply"));
+            ui.add_enabled(
+                publish && self.listen_reply,
+                egui::TextEdit::singleline(&mut self.reply_queue).desired_width(theme::FIELD_W_SHORT).hint_text("reply queue"),
+            );
+            ui.separator();
+            let running = matches!(self.consume_state, FlowState::Running | FlowState::Starting | FlowState::Paused);
+            widgets::caption(ui, "Consume");
+            ui.add_enabled(
+                !running,
+                egui::TextEdit::singleline(&mut self.consume_queue).desired_width(theme::FIELD_W_SHORT).hint_text("queue"),
+            );
+            if ui.add_enabled(!running, egui::Button::new("…")).on_hover_text("Pick a queue (SEMP)").clicked() {
+                action = ViewAction::PickQueue(QueueTarget::ConsumeQueue);
+            }
+            if running {
+                if ui.button("Stop").clicked() {
+                    handle.stop_flow(FlowKind::Consume);
+                }
+            } else if widgets::button(ui, "Start", connected && !self.consume_queue.trim().is_empty())
+                .on_hover_text("Consumed messages are removed from the queue")
+                .clicked()
+            {
+                handle.start_flow(FlowKind::Consume, self.consume_queue.trim());
+            }
+            widgets::status(ui, theme::flow_color(p, &self.consume_state), flow_label(&self.consume_state));
+        });
+
+        egui::TopBottomPanel::top(self.id.with("editor-panel"))
+            .resizable(true)
+            .default_height((ui.available_height() * 0.35).clamp(140.0, 320.0))
+            .min_height(120.0)
+            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::same(6)))
+            .show_inside(ui, |ui| self.editor_ui(ui, handle, shared, connected));
+
+        egui::CentralPanel::default().frame(egui::Frame::new()).show_inside(ui, |ui| {
+            if let LogAction::UseContent(text) = self.log.ui(ui, true) {
+                self.editor = text;
+            }
+        });
+        action
+    }
+
+    fn editor_ui(&mut self, ui: &mut egui::Ui, handle: &SessionHandle, shared: &Shared<'_>, connected: bool) {
+        let p = theme::palette(ui);
+        let editor_id = self.id.with("editor");
+        let can_send = connected && self.pending.is_none() && !self.dest.trim().is_empty() && !self.editor.is_empty();
+        let mut do_send = false;
+
+        ui.horizontal(|ui| {
+            if widgets::primary(ui, "Send", can_send).on_hover_text("Ctrl+Enter").clicked() {
+                do_send = true;
+            }
+            if self.pending.is_some() {
+                ui.spinner();
+            }
+            if widgets::button(ui, "Format JSON", !self.editor.is_empty()).clicked() {
+                if let Some(pretty) = content::pretty_json(&self.editor) {
+                    self.editor = pretty;
+                }
+            }
+            if widgets::button(ui, "Remove escapes", !self.editor.is_empty()).clicked() {
+                self.editor = content::remove_escapes(&self.editor);
+            }
+            if widgets::button(ui, "Clear", !self.editor.is_empty()).clicked() {
+                self.editor.clear();
+            }
+            ui.separator();
+            let mut hint = format!("history {} (Alt+↑/↓)", self.history.len());
+            if !shared.aliases.is_empty() {
+                hint.push_str(&format!(" · {} aliases (word + Space)", shared.aliases.items().len()));
+            }
+            if let Some(tk) = self.time_key.as_deref().filter(|t| !t.is_empty()) {
+                hint.push_str(&format!(" · ${{{tk}}} = time key"));
+            }
+            ui.label(RichText::new(hint).small().color(p.text_dim));
+        });
+
+        let focused = ui.memory(|m| m.has_focus(editor_id));
+        if focused {
+            let (up, down, send) = ui.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::ALT, Key::ArrowUp),
+                    i.consume_key(Modifiers::ALT, Key::ArrowDown),
+                    i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter)),
+                )
+            });
+            if up {
+                if let Some(t) = self.history.older() {
+                    self.editor = t.clone();
+                }
+            }
+            if down {
+                if let Some(t) = self.history.newer() {
+                    self.editor = t.clone();
+                }
+            }
+            do_send |= send && can_send;
+        }
+        let alias_trigger = focused
+            && !shared.aliases.is_empty()
+            && ui.input(|i| {
+                i.events.iter().any(|e| match e {
+                    Event::Text(t) => t == " ",
+                    Event::Key { key: Key::Enter, pressed: true, .. } => true,
+                    _ => false,
+                })
+            });
+
+        egui::ScrollArea::vertical().id_salt(self.id.with("editor-scroll")).auto_shrink([false, false]).show(ui, |ui| {
+            let output = egui::TextEdit::multiline(&mut self.editor)
+                .id(editor_id)
+                .code_editor()
+                .desired_width(f32::INFINITY)
+                .desired_rows(10)
+                .hint_text("Message body. ${TimeKey}, $[1,2,3] and aliases are expanded on send / typing.")
+                .show(ui);
+            if alias_trigger && output.response.changed() {
+                if let Some(range) = output.cursor_range {
+                    let cursor = range.primary.ccursor.index;
+                    if let Some((text, new_cursor)) = shared.aliases.expand_at(&self.editor, cursor) {
+                        self.editor = text;
+                        let mut state = output.state;
+                        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
+                        state.store(ui.ctx(), editor_id);
+                    }
+                }
+            }
+        });
+
+        if do_send {
+            self.send(handle, shared);
+        }
+    }
+}
+
+pub fn flow_label(state: &FlowState) -> &str {
+    match state {
+        FlowState::Idle => "Idle",
+        FlowState::Starting => "Starting",
+        FlowState::Running => "Running",
+        FlowState::Paused => "Paused",
+        FlowState::Failed(_) => "Failed",
+    }
+}

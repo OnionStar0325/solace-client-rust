@@ -1,0 +1,79 @@
+//! `solace-client`: desktop GUI (Windows / macOS / Linux).
+//!
+//! No console window on Windows release builds; use `solace-cli` for
+//! command-line work.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod capture;
+mod dialogs;
+mod fonts;
+mod message_log;
+mod tab;
+mod theme;
+mod widgets;
+
+use std::path::PathBuf;
+
+use clap::Parser;
+
+#[derive(Debug, Parser)]
+#[command(name = "solace-client", version, about = "Solace PubSub+ desktop client")]
+pub struct Options {
+    /// Path of connectioninfo.json.
+    #[arg(long, short = 'c', env = "SOLACE_CONFIG")]
+    pub config: Option<PathBuf>,
+    /// Path of aliases.yaml.
+    #[arg(long)]
+    pub aliases: Option<PathBuf>,
+    /// Path of libsolclient (.dll/.so/.dylib).
+    #[arg(long, env = "SOLCLIENT_LIB")]
+    pub lib: Option<PathBuf>,
+    /// Use the in-process mock broker.
+    #[arg(long)]
+    pub mock: bool,
+    /// Open a tab for this profile alias at startup (repeatable).
+    #[arg(long, value_name = "ALIAS")]
+    pub open: Vec<String>,
+    /// Start mode of tabs opened with --open.
+    #[arg(long, value_enum, default_value_t = StartMode::Exchange)]
+    pub mode: StartMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum StartMode {
+    Exchange,
+    Browse,
+}
+
+fn main() -> eframe::Result {
+    let options = Options::parse();
+    let _log_guard = init_logging();
+
+    let native = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("Solace Client")
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([760.0, 480.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Solace Client",
+        native,
+        Box::new(move |cc| Ok(Box::new(app::SolaceApp::new(cc, options)))),
+    )
+}
+
+/// Daily rolling log file in the per-user data directory (non-blocking writer).
+fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    let dir = solace_core::paths::log_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    let appender = tracing_appender::rolling::daily(&dir, "solace-client.log");
+    let (writer, guard) = tracing_appender::non_blocking(appender);
+    let filter = tracing_subscriber::EnvFilter::try_from_env("SOLACE_LOG")
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer).with_ansi(false).init();
+    tracing::info!(dir = %dir.display(), "logging started");
+    Some(guard)
+}
