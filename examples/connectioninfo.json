@@ -26,5 +26,9 @@
   "ExcludePatterns": ["\"TESTID\""],
   "MaxRecords": 5000,
   "ReplyTimeoutMs": 5000,
-  "RequestTimeoutMs": 5000
+  "RequestTimeoutMs": 5000,
+  "Collectors": [
+    { "Name": "orders", "Patterns": ["\"type\":\\s*\"ORDER\""], "Output": "collect/orders.db", "Table": "orders" },
+    { "Name": "urgent", "Patterns": ["^URGENT"], "Output": "collect/urgent.jsonl" }
+  ]
 }

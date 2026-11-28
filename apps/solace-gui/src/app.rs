@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, RichText};
-use solace_core::{paths, AliasList, AppConfig, ConnectionInfo};
+use solace_core::{paths, AliasList, AppConfig, CollectorConfig, ConnectionInfo};
 use solace_engine::{create_connector, BackendKind, Connector, Notify};
 
 use crate::capture::Capture;
@@ -76,6 +76,13 @@ impl SolaceApp {
             StartMode::Browse => Mode::Browse,
         };
         let topics = app.options.topics.clone();
+        let mut collect = Vec::new();
+        for name in app.options.collect.clone() {
+            match app.config.collector(&name) {
+                Some(c) => collect.push(c.clone()),
+                None => app.toast(format!("Collector [{name}] is not defined (Collectors)"), true),
+            }
+        }
         let mode = if topics.is_some() { Mode::Browse } else { mode };
         for alias in app.options.open.clone() {
             match app.config.find(&alias).cloned() {
@@ -83,6 +90,11 @@ impl SolaceApp {
                     app.open_tab(info, mode);
                     if let (Some(t), Some(tab)) = (&topics, app.tabs.last_mut()) {
                         tab.set_browse_topics(t);
+                    }
+                    if !collect.is_empty() {
+                        if let Some(tab) = app.tabs.last() {
+                            tab.set_collectors(collect.clone());
+                        }
                     }
                 }
                 None => app.toast(format!("Alias [{alias}] is not defined"), true),
@@ -147,7 +159,22 @@ impl SolaceApp {
         }
     }
 
+    fn save_collector(&mut self, preset: CollectorConfig) {
+        self.update_config_file(|cfg| match cfg.collectors.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&preset.name)) {
+            Some(existing) => *existing = preset,
+            None => cfg.collectors.push(preset),
+        });
+    }
+
     fn save_profile(&mut self, profile: ConnectionInfo) {
+        self.update_config_file(|cfg| match cfg.connections.iter_mut().find(|c| c.alias == profile.alias) {
+            Some(existing) => *existing = profile,
+            None => cfg.connections.push(profile),
+        });
+    }
+
+    /// Re-read connectioninfo.json, apply `change`, write it back and reload.
+    fn update_config_file(&mut self, change: impl FnOnce(&mut AppConfig)) {
         let path = self
             .config_path
             .clone()
@@ -158,10 +185,7 @@ impl SolaceApp {
         };
         // Re-read the file so unrelated edits made outside the app are kept.
         let mut cfg = AppConfig::load(&path).unwrap_or_else(|_| self.config.clone());
-        match cfg.connections.iter_mut().find(|c| c.alias == profile.alias) {
-            Some(existing) => *existing = profile,
-            None => cfg.connections.push(profile),
-        }
+        change(&mut cfg);
         match cfg.save(&path) {
             Ok(()) => {
                 self.toast(format!("Saved {}", path.display()), false);
@@ -363,8 +387,12 @@ impl eframe::App for SolaceApp {
             }
         });
 
+        let mut save = Vec::new();
         for tab in &mut self.tabs {
-            tab.windows(ctx);
+            save.extend(tab.windows(ctx, &self.config));
+        }
+        for preset in save {
+            self.save_collector(preset);
         }
         match self.new_tab.show(ctx, &self.config) {
             NewTabAction::Connect(info, mode) => self.open_tab(info, mode),

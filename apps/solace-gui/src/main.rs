@@ -43,6 +43,9 @@ pub struct Options {
     /// instead of the profile queue; implies --mode browse.
     #[arg(long, value_name = "TOPICS")]
     pub topics: Option<String>,
+    /// With --open: start these collector presets from connectioninfo.json (repeatable).
+    #[arg(long, value_name = "NAME")]
+    pub collect: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

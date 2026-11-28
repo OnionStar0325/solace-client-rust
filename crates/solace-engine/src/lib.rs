@@ -7,6 +7,7 @@
 //! * [`model`] – plain data passed between them.
 
 pub mod backend;
+pub mod collect;
 pub mod model;
 pub mod pipeline;
 pub mod session;
@@ -17,4 +18,5 @@ pub use backend::{create_connector, BackendKind, Connection, Connector, FlowHand
 pub use model::*;
 pub use session::{Notify, SessionConfig, SessionEvent, SessionHandle, SpoolRow};
 pub use solace_semp::QueueInfo;
+pub use collect::{CollectFormat, CollectInfo, CollectStats};
 pub use topic::Subscription;

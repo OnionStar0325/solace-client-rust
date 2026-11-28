@@ -91,7 +91,11 @@ sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian
   "SpoolEnabled": true,
   "SpoolMaxMB": 2048,
   "SpoolSegmentMB": 256,
-  "HotMaxMB": 256
+  "HotMaxMB": 256,
+  "Collectors": [
+    { "Name": "orders", "Patterns": ["\"type\":\\s*\"ORDER\""], "Output": "C:/data/orders.db", "Table": "orders" },
+    { "Name": "urgent", "Patterns": ["^URGENT", "\"priority\":\\s*\"HIGH\""], "Output": "C:/data/urgent.jsonl" }
+  ]
 }
 ```
 
@@ -119,6 +123,29 @@ solace-client --mock                # 브로커 없이 체험
   토픽은 Pause 하면 구독을 해제하므로 그동안 발행된 메시지는 받지 않습니다.
 - 두 모드는 같은 메시지 로그(검색·이전/다음 매치·매치만 보기·상세 보기·복사·"Use as message")를 사용합니다.
 - 모드를 바꿔도 다른 모드는 백그라운드에서 계속 동작하며, 탭 헤더에 안 읽은 건수가 표시됩니다.
+### 수집 필터 (Collectors)
+
+Browse(Queue/Topic) 중 본문이 패턴(정규식, 하나라도 일치)에 맞는 메시지를 JSON Lines 또는 SQLite 파일에 **추가 적재**합니다.
+
+- 적용 순서: Exclude 패턴 → 수집 필터. 원문(포맷 전 본문)으로 판단하고 원문을 저장합니다.
+- 형식: `Format` 이 없으면 확장자로 결정(`.db` `.sqlite` `.sqlite3` = SQLite, 그 외 = JSON Lines). 파일·테이블이 없으면 만들고, 있으면 이어서 씁니다.
+- JSON Lines 한 줄: `{"time","timeMs","msgId","destination","correlationId","collector","payload"}`
+- SQLite 테이블(기본 `messages`, `Table` 로 변경):
+  `id, received_at, received_ms, msg_id, destination, correlation_id, collector, payload` (+ `received_ms` 인덱스, WAL 모드)
+- 쓰기는 처리 스레드에서 하며(UI 비차단), SQLite 는 512건 또는 100 ms 단위 트랜잭션으로 묶습니다.
+- GUI: Browse 툴바의 **Collect…** 에서 프리셋을 불러오거나 패턴/출력을 입력해 시작·교체·중지하고, **Save preset** 으로 설정 파일에 저장합니다.
+  실행 중에도 바로 적용되며 툴바에 일치/기록 건수가 표시됩니다. 시작 옵션: `solace-client --open Local --mode browse --collect orders`.
+- CLI: `browse` / `consume` / `receive` 에서
+  `--collect NAME`(프리셋, 반복 가능), `--collect-pattern REGEX`(반복) + `--collect-to PATH` [+ `--collect-table T`].
+
+```shell
+solace-cli browse -a Local -q DEV/QUEUE --idle-timeout 5 --collect orders
+solace-cli receive -a Local -t 'alerts/>' --collect-pattern '^URGENT' --collect-to alerts.jsonl
+sqlite3 C:/data/orders.db "select received_at, json_extract(payload,'$.orderId') from orders order by id desc limit 10"
+```
+
+> 수집 파일에는 메시지 본문이 암호화 없이 기록됩니다. 저장 위치와 보존 기간을 관리하십시오.
+
 ### Browse 스풀
 
 - Browse 로 받은 메시지는 곧바로 스풀 파일(`%LOCALAPPDATA%\solace-client\spool`, Linux `~/.local/share/solace-client/spool`)에 기록됩니다.

@@ -19,11 +19,12 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender, TrySendError};
-use solace_core::{content, ConnectionInfo, ExcludeFilter};
+use solace_core::{content, CollectorConfig, ConnectionInfo, ExcludeFilter};
 
 use crate::backend::{Connection, Connector, FlowHandle};
 use crate::model::*;
 use crate::pipeline::{FlowSettings, FlowStats, Processor};
+use crate::collect::{CollectInfo, Collector};
 use crate::spool::{SpoolConfig, SpoolEntry, SpoolFiles, SpoolWriter};
 
 const RAW_CHANNEL: usize = 1_024;
@@ -53,6 +54,8 @@ enum RawMsg {
     Msg(Raw),
     /// Replace the browse spool writer (new browse run); `None` = memory only.
     Spool(Option<SpoolWriter>),
+    /// Replace the browse collectors (empty = collecting off).
+    Collect(Vec<Collector>),
 }
 
 /// One spooled browse record: its file location plus the record itself for
@@ -75,6 +78,8 @@ pub enum SessionEvent {
     Spooled { rows: Vec<SpoolRow> },
     /// Segments with id `<=` this were deleted (disk budget).
     SpoolEvicted { through_segment: u32 },
+    /// Browse collectors now active (empty = collecting off).
+    CollectStarted { collectors: Vec<CollectInfo> },
 }
 
 /// Optional session features.
@@ -90,6 +95,7 @@ enum Command {
     PauseFlow(FlowKind),
     ResumeFlow(FlowKind),
     StopFlow(FlowKind),
+    SetCollectors(Vec<CollectorConfig>),
 }
 
 enum Job {
@@ -192,6 +198,12 @@ impl SessionHandle {
     pub fn start_source(&self, kind: FlowKind, source: FlowSource) {
         self.stats[kind.index()].reset();
         let _ = self.cmd_tx.send(Command::StartFlow { kind, source });
+    }
+
+    /// Set the browse collection filters; applies immediately, also to a
+    /// running browse. An empty list turns collecting off.
+    pub fn set_collectors(&self, collectors: Vec<CollectorConfig>) {
+        let _ = self.cmd_tx.send(Command::SetCollectors(collectors));
     }
 
     pub fn pause_flow(&self, kind: FlowKind) {
@@ -366,6 +378,20 @@ impl Control {
                         em.emit(SessionEvent::Flow { kind, state: FlowState::Idle, queue });
                     }
                 }
+                Command::SetCollectors(specs) => {
+                    let mut collectors = Vec::new();
+                    for spec in &specs {
+                        match Collector::open(spec) {
+                            Ok(c) => collectors.push(c),
+                            Err(e) => {
+                                em.record(LogTarget::Browse, Record::error(format!("Collector `{}`: {e:#}", spec.name)));
+                            }
+                        }
+                    }
+                    let infos = collectors.iter().map(|c| c.info().clone()).collect();
+                    em.emit(SessionEvent::CollectStarted { collectors: infos });
+                    let _ = raw_tx.send(RawMsg::Collect(collectors));
+                }
             }
         }
         // Handle dropped: unbind flows before the connection goes away.
@@ -415,6 +441,7 @@ impl Control {
             spool: None,
             pending: Vec::new(),
             first_pending: None,
+            collectors: Vec::new(),
         };
         let spawned = std::thread::Builder::new().name("session-processor".into()).spawn(move || worker.run(raw_rx));
         if let Err(e) = spawned {
@@ -529,6 +556,8 @@ struct ProcessorWorker {
     spool: Option<SpoolWriter>,
     pending: Vec<SpoolRow>,
     first_pending: Option<Instant>,
+    /// Browse collection filters (applied after exclude, on the raw body).
+    collectors: Vec<Collector>,
 }
 
 impl ProcessorWorker {
@@ -551,6 +580,10 @@ impl ProcessorWorker {
                     }
                     self.spool = writer;
                 }
+                RawMsg::Collect(collectors) => {
+                    // Dropping the old collectors flushes them.
+                    self.collectors = collectors;
+                }
                 RawMsg::Msg(raw) => {
                     if !self.handle(raw) {
                         // UI gone: leave unacked messages to be redelivered.
@@ -569,6 +602,11 @@ impl ProcessorWorker {
     fn handle(&mut self, Raw { kind, msg, ack }: Raw) -> bool {
         let i = kind.index();
         if let Some(record) = self.processor.process(kind, &msg, &self.settings[i], &self.stats[i]) {
+            if kind == FlowKind::Browse {
+                for c in &mut self.collectors {
+                    c.offer(&msg);
+                }
+            }
             let spooled = kind == FlowKind::Browse && self.spool_record(record.clone());
             if !spooled && !self.em.record(target_of(kind), record) {
                 return false;
@@ -612,8 +650,12 @@ impl ProcessorWorker {
         }
     }
 
-    /// Flush the file, then publish pending rows. `false` once the UI is gone.
+    /// Flush collectors and the spool file, then publish pending rows.
+    /// `false` once the UI is gone.
     fn flush(&mut self) -> bool {
+        for c in &mut self.collectors {
+            c.flush();
+        }
         self.first_pending = None;
         if self.pending.is_empty() {
             return true;
@@ -808,5 +850,49 @@ mod tests {
         assert_eq!(rows, 5);
         drop(h);
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn browse_collectors_store_matches_only() {
+        let dir = std::env::temp_dir().join(format!("session-collect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let info = ConnectionInfo { alias: "t".into(), ..Default::default() };
+        let h = SessionHandle::spawn(Arc::new(MockConnector::isolated()), info, Arc::new(|| {}));
+        wait_for(&h, |e| matches!(e, SessionEvent::State(ConnState::Connected)));
+        let jsonl = dir.join("hits.jsonl");
+        let db = dir.join("hits.db");
+        h.set_collectors(vec![
+            CollectorConfig { name: "j".into(), patterns: vec!["ITEM".into()], output: jsonl.display().to_string(), ..Default::default() },
+            CollectorConfig { name: "s".into(), patterns: vec!["한글".into()], output: db.display().to_string(), ..Default::default() },
+            CollectorConfig { name: "bad".into(), patterns: vec!["(".into()], output: dir.join("x.jsonl").display().to_string(), ..Default::default() },
+        ]);
+        let seen = wait_for(&h, |e| matches!(e, SessionEvent::CollectStarted { .. }));
+        let started = seen.iter().find_map(|e| match e {
+            SessionEvent::CollectStarted { collectors } => Some(collectors.clone()),
+            _ => None,
+        });
+        assert_eq!(started.unwrap().len(), 2, "invalid collector rejected, others active");
+        assert!(seen.iter().any(|e| matches!(e, SessionEvent::Record { record, .. } if record.content.contains("Collector `bad`"))));
+
+        // Seeded DEV/QUEUE: {"ITEM":"apple",...}, {"TESTID":...}, "plain text message with 한글 content".
+        h.start_flow(FlowKind::Browse, "DEV/QUEUE");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut browsed = 0;
+        while browsed < 3 && Instant::now() < deadline {
+            browsed += h.drain(1000).iter().filter(|e| matches!(e, SessionEvent::Record { target: LogTarget::Browse, record } if record.kind == RecordKind::Browsed)).count();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(browsed, 3);
+        h.set_collectors(Vec::new()); // turn off: flushes and closes the files
+        wait_for(&h, |e| matches!(e, SessionEvent::CollectStarted { collectors } if collectors.is_empty()));
+        std::thread::sleep(Duration::from_millis(100));
+        let lines = std::fs::read_to_string(&jsonl).unwrap();
+        assert_eq!(lines.lines().count(), 1, "{lines}");
+        assert!(lines.contains("apple"));
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let payload: String = conn.query_row("SELECT payload FROM messages", [], |r| r.get(0)).unwrap();
+        assert!(payload.contains("한글"));
+        drop((conn, h));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

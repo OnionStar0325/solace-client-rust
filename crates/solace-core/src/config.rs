@@ -98,6 +98,27 @@ pub struct AppConfig {
     /// Memory budget of the in-memory "hot" window of the browse log
     /// (the record count is also capped by `MaxRecords`).
     pub hot_max_mb: u64,
+    /// Named collection filters for browsing (GUI presets, `--collect NAME`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub collectors: Vec<CollectorConfig>,
+}
+
+/// Collection filter: browsed messages whose body matches any of the
+/// `Patterns` (regular expressions) are appended to `Output`.
+///
+/// `Format` is `jsonl` or `sqlite`; when omitted it follows the file
+/// extension (`.db`, `.sqlite`, `.sqlite3` = SQLite, anything else = JSON Lines).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct CollectorConfig {
+    pub name: String,
+    pub patterns: Vec<String>,
+    pub output: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// SQLite table name (default `messages`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -116,6 +137,7 @@ impl Default for AppConfig {
             spool_max_mb: DEFAULT_SPOOL_MAX_MB,
             spool_segment_mb: DEFAULT_SPOOL_SEGMENT_MB,
             hot_max_mb: DEFAULT_HOT_MAX_MB,
+            collectors: Vec::new(),
         }
     }
 }
@@ -180,6 +202,11 @@ impl AppConfig {
         }
     }
 
+    /// Collector preset by name (case-insensitive).
+    pub fn collector(&self, name: &str) -> Option<&CollectorConfig> {
+        self.collectors.iter().find(|c| c.name.eq_ignore_ascii_case(name))
+    }
+
     /// Find a profile by alias (exact match first, then case-insensitive).
     pub fn find(&self, alias: &str) -> Option<&ConnectionInfo> {
         self.connections
@@ -236,6 +263,19 @@ mod tests {
         let cfg = AppConfig::from_json(text).unwrap();
         assert_eq!(cfg.connections.len(), 1);
         assert_eq!(cfg.connections[0].time_key_variable.as_deref(), Some("TK"));
+    }
+
+    #[test]
+    fn parses_collectors() {
+        let cfg = AppConfig::from_json(
+            r#"{"ConnInfoList":[{"HostName":"h"}],
+                "Collectors":[{"Name":"orders","Patterns":["\"type\":\\s*\"ORDER\""],"Output":"o.db","Table":"orders"}]}"#,
+        )
+        .unwrap();
+        let c = cfg.collector("ORDERS").unwrap();
+        assert_eq!(c.patterns, vec!["\"type\":\\s*\"ORDER\""]);
+        assert_eq!((c.output.as_str(), c.table.as_deref()), ("o.db", Some("orders")));
+        assert!(cfg.collector("missing").is_none());
     }
 
     #[test]

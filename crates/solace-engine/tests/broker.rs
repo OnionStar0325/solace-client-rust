@@ -340,3 +340,145 @@ fn uuid_like() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{}-{nanos}", std::process::id())
 }
+
+/// Collection filters on a real browse: queue (spooled) and topic, JSON Lines
+/// and SQLite outputs, only matching messages stored, append across runs.
+#[test]
+fn browse_collectors_jsonl_and_sqlite() {
+    use solace_core::CollectorConfig;
+    use solace_engine::spool::SpoolConfig;
+
+    let Some(info) = info() else {
+        return;
+    };
+    let queue = info.queue_name.clone();
+    let dir = std::env::temp_dir().join(format!("it-collect-{}", uuid_like()));
+    let cfg = SessionConfig {
+        spool: Some(SpoolConfig { base_dir: dir.join("spool"), segment_bytes: 1 << 20, max_bytes: 1 << 30 }),
+    };
+    let h = SessionHandle::spawn_with(create_connector(BackendKind::Solclient, None), info.clone(), Arc::new(|| {}), cfg);
+    collect(&h, Duration::from_secs(10), |e| matches!(e, SessionEvent::State(ConnState::Connected)));
+
+    let jsonl = dir.join("orders.jsonl");
+    let db = dir.join("orders.db");
+    let collectors = vec![
+        CollectorConfig {
+            name: "orders-json".into(),
+            patterns: vec![r#""type":\s*"ORDER""#.into()],
+            output: jsonl.display().to_string(),
+            ..Default::default()
+        },
+        CollectorConfig {
+            name: "orders-db".into(),
+            patterns: vec![r#""type":\s*"ORDER""#.into(), "^URGENT".into()],
+            output: db.display().to_string(),
+            table: Some("orders".into()),
+            ..Default::default()
+        },
+    ];
+    h.set_collectors(collectors.clone());
+    collect(&h, Duration::from_secs(10), |e| matches!(e, SessionEvent::CollectStarted { collectors } if collectors.len() == 2));
+
+    // 200 messages: every 4th is an ORDER, every 10th starts with URGENT.
+    let body = |i: usize| {
+        if i.is_multiple_of(10) {
+            format!("URGENT {i} 긴급")
+        } else if i.is_multiple_of(4) {
+            format!("{{\"type\": \"ORDER\", \"i\": {i}, \"name\": \"주문-{i}\"}}")
+        } else {
+            format!("{{\"type\": \"QUOTE\", \"i\": {i}}}")
+        }
+    };
+    let mut last = 0;
+    for i in 0..200 {
+        last = h.send(SendSpec {
+            destination: Destination::queue(queue.clone()),
+            payload: body(i),
+            encoding: PayloadEncoding::SdtStream,
+            persistent: true,
+            reply: None,
+        });
+    }
+    collect(&h, Duration::from_secs(60), |e| matches!(e, SessionEvent::SendFinished { ticket, .. } if *ticket == last));
+    let orders = (0..200).filter(|i| i % 10 != 0 && i % 4 == 0).count();
+    let urgent = (0..200).filter(|i| i % 10 == 0).count();
+
+    for run in 0..2 {
+        h.start_flow(FlowKind::Browse, queue.clone());
+        let started = Instant::now();
+        let mut rows = 0;
+        while rows < 200 && started.elapsed() < Duration::from_secs(60) {
+            for ev in h.drain(1000) {
+                if let SessionEvent::Spooled { rows: r } = ev {
+                    rows += r.len();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(rows, 200, "run {run}");
+        h.stop_flow(FlowKind::Browse);
+    }
+    // Turning collectors off flushes and closes the files.
+    h.set_collectors(Vec::new());
+    collect(&h, Duration::from_secs(10), |e| matches!(e, SessionEvent::CollectStarted { collectors } if collectors.is_empty()));
+    std::thread::sleep(Duration::from_millis(300));
+
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&jsonl)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), orders * 2, "JSONL: ORDER messages, appended over 2 runs");
+    assert!(lines.iter().all(|l| l["payload"].as_str().unwrap().contains("ORDER")));
+    assert_eq!(lines[0]["destination"], format!("queue:{queue}"));
+    assert_eq!(lines[0]["collector"], "orders-json");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM orders", [], |r| r.get(0)).unwrap();
+    assert_eq!(n as usize, (orders + urgent) * 2, "SQLite: ORDER or URGENT, appended over 2 runs");
+    let korean: i64 = conn.query_row("SELECT COUNT(*) FROM orders WHERE payload LIKE '%긴급%'", [], |r| r.get(0)).unwrap();
+    assert_eq!(korean as usize, urgent * 2);
+    eprintln!("collect queue: jsonl {} lines, sqlite {n} rows", lines.len());
+
+    // Topic browse with a collector.
+    let topic_out = dir.join("topic.jsonl");
+    h.set_collectors(vec![CollectorConfig {
+        name: "alerts".into(),
+        patterns: vec!["ALERT".into()],
+        output: topic_out.display().to_string(),
+        ..Default::default()
+    }]);
+    collect(&h, Duration::from_secs(10), |e| matches!(e, SessionEvent::CollectStarted { collectors } if collectors.len() == 1));
+    let base = format!("it/collect/{}", uuid_like());
+    h.start_source(FlowKind::Browse, FlowSource::Topics(vec![format!("{base}/>")]));
+    collect(&h, Duration::from_secs(10), |e| matches!(e, SessionEvent::Flow { state: FlowState::Running, .. }));
+    for (i, text) in ["ALERT disk", "info", "ALERT cpu", "debug"].iter().enumerate() {
+        last = h.send(SendSpec {
+            destination: Destination::topic(format!("{base}/{i}")),
+            payload: text.to_string(),
+            encoding: PayloadEncoding::Binary,
+            persistent: false,
+            reply: None,
+        });
+    }
+    collect(&h, Duration::from_secs(30), |e| matches!(e, SessionEvent::SendFinished { ticket, .. } if *ticket == last));
+    std::thread::sleep(Duration::from_millis(1000));
+    h.set_collectors(Vec::new());
+    collect(&h, Duration::from_secs(10), |e| matches!(e, SessionEvent::CollectStarted { collectors } if collectors.is_empty()));
+    std::thread::sleep(Duration::from_millis(300));
+    let topic_lines = std::fs::read_to_string(&topic_out).unwrap();
+    assert_eq!(topic_lines.lines().count(), 2, "{topic_lines}");
+    assert!(topic_lines.contains(&format!("topic:{base}/0")));
+
+    // Clean the queue for the other tests.
+    h.stop_flow(FlowKind::Browse);
+    h.start_flow(FlowKind::Consume, queue);
+    let started = Instant::now();
+    let mut consumed = 0;
+    while consumed < 200 && started.elapsed() < Duration::from_secs(60) {
+        consumed += records(&h.drain(1000), RecordKind::Received).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(consumed, 200);
+    drop((conn, h));
+    let _ = std::fs::remove_dir_all(dir);
+}

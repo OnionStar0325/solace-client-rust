@@ -6,9 +6,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
-use solace_core::{ConnectionInfo, ExcludeFilter};
+use solace_core::{CollectorConfig, ConnectionInfo, ExcludeFilter};
+use solace_engine::collect::Collector;
 use solace_engine::pipeline::{FlowSettings, FlowStats, Processor};
 use solace_engine::{Connection, FlowHandle, FlowKind, InboundMessage, Subscription};
 
@@ -43,7 +44,35 @@ pub fn run(env: &Env, args: FlowArgs, kind: FlowKind) -> Result<ExitCode> {
     let (tx, rx, errors) = channels();
     let source = open_queue(conn.as_ref(), kind, &queue, tx, errors.0)?;
     eprintln!("{} queue {queue} on [{}] ...", kind.label(), info.display_name());
-    stream(&info, &args.stream, kind, source, rx, errors.1)
+    let collectors = open_collectors(env, &args.stream)?;
+    stream(&info, &args.stream, kind, source, rx, errors.1, collectors)
+}
+
+/// Presets (`--collect NAME`) plus the ad-hoc collector (`--collect-pattern` + `--collect-to`).
+fn open_collectors(env: &Env, args: &StreamArgs) -> Result<Vec<Collector>> {
+    let mut specs = Vec::new();
+    for name in &args.collect {
+        let preset = env
+            .config
+            .collector(name)
+            .with_context(|| format!("collector `{name}` is not defined in connectioninfo.json (Collectors)"))?;
+        specs.push(preset.clone());
+    }
+    if let Some(output) = &args.collect_to {
+        specs.push(CollectorConfig {
+            name: "cli".into(),
+            patterns: args.collect_pattern.clone(),
+            output: output.clone(),
+            table: args.collect_table.clone(),
+            ..Default::default()
+        });
+    }
+    let collectors = specs.iter().map(Collector::open).collect::<Result<Vec<_>>>()?;
+    for c in &collectors {
+        let i = c.info();
+        eprintln!("collect `{}` -> {} ({})", i.name, i.output.display(), i.format.label());
+    }
+    Ok(collectors)
 }
 
 /// `receive`: consume a queue or subscribe to one or more topics.
@@ -76,7 +105,8 @@ pub fn receive(env: &Env, args: ReceiveArgs) -> Result<ExitCode> {
         }
         _ => anyhow::bail!("give either --queue or one or more --topic"),
     };
-    stream(&info, &args.stream, kind, source, rx, errors.1)
+    let collectors = open_collectors(env, &args.stream)?;
+    stream(&info, &args.stream, kind, source, rx, errors.1, collectors)
 }
 
 type Channels = (crossbeam_channel::Sender<InboundMessage>, Receiver<InboundMessage>, (crossbeam_channel::Sender<String>, Receiver<String>));
@@ -116,6 +146,7 @@ fn stream(
     source: Source,
     rx: Receiver<InboundMessage>,
     errors: Receiver<String>,
+    mut collectors: Vec<Collector>,
 ) -> Result<ExitCode> {
     let filter = if args.no_exclude { ExcludeFilter::default() } else { ExcludeFilter::new(info.exclude_patterns())? };
     let processor = Processor { filter };
@@ -138,6 +169,10 @@ fn stream(
                 last_activity = Instant::now();
                 let record = processor.process(kind, &msg, &settings, &stats);
                 if let Some(record) = &record {
+                    // Collect before acking: a consumed message is stored first.
+                    for c in &mut collectors {
+                        c.offer(&msg);
+                    }
                     print_record(&mut out, args.output, &msg, record)?;
                     out.flush()?;
                 }
@@ -157,6 +192,9 @@ fn stream(
             }
             Err(RecvTimeoutError::Timeout) => {
                 out.flush()?;
+                for c in &mut collectors {
+                    c.flush();
+                }
                 if idle.is_some_and(|d| last_activity.elapsed() >= d) {
                     break;
                 }
@@ -171,5 +209,27 @@ fn stream(
         stats.received.load(Ordering::Relaxed),
         stats.excluded.load(Ordering::Relaxed)
     );
+    let mut failed = false;
+    for mut c in collectors {
+        c.flush();
+        let s = c.info().stats.clone();
+        let errors = s.errors.load(Ordering::Relaxed);
+        eprintln!(
+            "collect `{}`: {} matched, {} written, {errors} errors -> {}",
+            c.info().name,
+            s.matched.load(Ordering::Relaxed),
+            s.written.load(Ordering::Relaxed),
+            c.info().output.display()
+        );
+        if errors > 0 {
+            failed = true;
+            if let Some(e) = s.last_error.lock().ok().and_then(|g| g.clone()) {
+                eprintln!("  last error: {e}");
+            }
+        }
+    }
+    if failed {
+        return Ok(ExitCode::FAILURE);
+    }
     Ok(ExitCode::SUCCESS)
 }

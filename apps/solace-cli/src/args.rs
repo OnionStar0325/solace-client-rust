@@ -183,6 +183,18 @@ pub struct ReceiveArgs {
 /// Output and stop conditions shared by browse / consume / receive.
 #[derive(Debug, Args)]
 pub struct StreamArgs {
+    /// Store matching messages with this collector preset from connectioninfo.json (repeatable).
+    #[arg(long, value_name = "NAME")]
+    pub collect: Vec<String>,
+    /// Ad-hoc collector: store messages whose body matches this regex (repeatable, any match).
+    #[arg(long, value_name = "REGEX", requires = "collect_to")]
+    pub collect_pattern: Vec<String>,
+    /// Output of the ad-hoc collector: .jsonl (JSON Lines) or .db/.sqlite (SQLite); appended.
+    #[arg(long, value_name = "PATH", requires = "collect_pattern")]
+    pub collect_to: Option<String>,
+    /// SQLite table of the ad-hoc collector (default `messages`).
+    #[arg(long, value_name = "TABLE", requires = "collect_to")]
+    pub collect_table: Option<String>,
     /// Stop after N messages.
     #[arg(long, short = 'n')]
     pub count: Option<u64>,
@@ -299,6 +311,24 @@ mod tests {
         assert_eq!(cli.global.conn.user.as_deref(), Some("me"));
         assert_eq!(cli.global.conn.semp_host.as_deref(), Some("http://h:8080"));
         assert!(Cli::try_parse_from(os(&["x", "profiles", "--password", "p", "--password-stdin"])).is_err());
+    }
+
+    #[test]
+    fn collect_options() {
+        let cli = Cli::try_parse_from(os(&[
+            "x", "browse", "-q", "Q", "--collect", "orders", "--collect-pattern", "A", "--collect-pattern", "B", "--collect-to", "o.db",
+        ]))
+        .unwrap();
+        match cli.command {
+            Command::Browse(b) => {
+                assert_eq!(b.stream.collect, vec!["orders"]);
+                assert_eq!(b.stream.collect_pattern, vec!["A", "B"]);
+                assert_eq!(b.stream.collect_to.as_deref(), Some("o.db"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(Cli::try_parse_from(os(&["x", "browse", "--collect-pattern", "A"])).is_err(), "pattern needs --collect-to");
+        assert!(Cli::try_parse_from(os(&["x", "browse", "--collect-to", "o.db"])).is_err(), "--collect-to needs a pattern");
     }
 
     #[test]

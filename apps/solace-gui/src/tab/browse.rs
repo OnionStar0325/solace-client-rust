@@ -12,11 +12,12 @@ use std::sync::Arc;
 use eframe::egui::{self, RichText};
 use solace_core::{AppConfig, ConnectionInfo};
 use solace_engine::spool::SpoolFiles;
-use solace_engine::{DestKind, FlowKind, FlowSource, FlowState, Record, SessionHandle};
+use solace_engine::{CollectInfo, DestKind, FlowKind, FlowSource, FlowState, Record, SessionHandle};
 
 use super::exchange::flow_label;
 use super::ViewAction;
 use crate::dialogs::queue_list::QueueTarget;
+use crate::dialogs::collect::CollectDialog;
 use crate::message_log::{LogStore, MessageLog};
 use crate::{theme, widgets};
 
@@ -30,6 +31,9 @@ pub struct BrowseView {
     exclude_count: usize,
     hot_max_records: usize,
     hot_max_bytes: usize,
+    /// Active collection filters (from the session).
+    collectors: Vec<CollectInfo>,
+    pub collect_dialog: CollectDialog,
     pub log: MessageLog,
 }
 
@@ -44,8 +48,18 @@ impl BrowseView {
             exclude_count: info.exclude_patterns().len(),
             hot_max_records: config.max_records,
             hot_max_bytes: (config.hot_max_mb as usize).saturating_mul(1024 * 1024),
+            collectors: Vec::new(),
+            collect_dialog: CollectDialog::new(id.with("collect")),
             log: MessageLog::new(id.with("log"), LogStore::memory(config.max_records)),
         }
+    }
+
+    pub fn on_collect_started(&mut self, collectors: Vec<CollectInfo>) {
+        self.collectors = collectors;
+    }
+
+    pub fn collecting(&self) -> bool {
+        !self.collectors.is_empty()
     }
 
     /// A browse run started spooling: show it in a fresh spool-backed log.
@@ -175,6 +189,30 @@ Kept spools are moved to {} when the run ends; otherwise they are deleted.",
                 {
                     files.set_keep(keep);
                 }
+            }
+            ui.separator();
+            if ui.button("Collect…").on_hover_text("Store matching messages to JSON Lines or SQLite").clicked() {
+                self.collect_dialog.open = true;
+            }
+            for c in &self.collectors {
+                let s = &c.stats;
+                let errors = s.errors.load(Ordering::Relaxed);
+                let text = format!(
+                    "⬇ {} {} · {} written",
+                    c.name,
+                    s.matched.load(Ordering::Relaxed),
+                    s.written.load(Ordering::Relaxed)
+                );
+                let color = if errors > 0 { p.err } else { p.ok };
+                let mut hover = format!("{} ({})", c.output.display(), c.format.label());
+                if let Some(e) = s.last_error.lock().ok().and_then(|g| g.clone()) {
+                    hover.push_str(&format!("\n{errors} error(s), last: {e}"));
+                }
+                ui.label(RichText::new(text).small().color(color)).on_hover_text(hover);
+            }
+            if !self.collectors.is_empty() {
+                // Counters change without session events: keep them fresh.
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
             }
             let stats = handle.stats(FlowKind::Browse);
             ui.label(

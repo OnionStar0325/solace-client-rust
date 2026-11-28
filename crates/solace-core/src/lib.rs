@@ -12,6 +12,6 @@ pub mod paths;
 pub mod template;
 
 pub use alias::{AliasItem, AliasList};
-pub use config::{AppConfig, ConnectionInfo};
+pub use config::{AppConfig, CollectorConfig, ConnectionInfo};
 pub use filter::{ExcludeFilter, SearchQuery};
 pub use history::History;

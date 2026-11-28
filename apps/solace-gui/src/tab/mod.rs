@@ -8,10 +8,11 @@ mod exchange;
 use std::sync::Arc;
 
 use eframe::egui::{self, Align, Layout, RichText};
-use solace_core::{AliasList, AppConfig, ConnectionInfo};
+use solace_core::{AliasList, AppConfig, CollectorConfig, ConnectionInfo};
 use solace_engine::spool::SpoolConfig;
 use solace_engine::{ConnState, Connector, FlowKind, LogTarget, Notify, SessionConfig, SessionEvent, SessionHandle};
 
+use crate::dialogs::collect::CollectAction;
 use crate::dialogs::queue_list::{QueueListDialog, QueueTarget};
 use crate::{theme, widgets};
 
@@ -150,6 +151,7 @@ impl SessionTab {
                     self.browse.log.push_spooled(rows);
                 }
                 SessionEvent::SpoolEvicted { through_segment } => self.browse.log.evict_through(through_segment),
+                SessionEvent::CollectStarted { collectors } => self.browse.on_collect_started(collectors),
             }
         }
         self.handle.has_pending()
@@ -179,7 +181,9 @@ impl SessionTab {
     }
 
     /// Floating windows owned by this tab.
-    pub fn windows(&mut self, ctx: &egui::Context) {
+    /// Floating windows owned by this tab. Returns a collector preset the
+    /// user asked to save to the configuration file.
+    pub fn windows(&mut self, ctx: &egui::Context, config: &AppConfig) -> Option<CollectorConfig> {
         if let Some((target, queue)) = self.queues.show(ctx, self.info.display_name()) {
             match target {
                 QueueTarget::SendDestination => self.exchange.set_destination_queue(queue),
@@ -187,6 +191,19 @@ impl SessionTab {
                 QueueTarget::BrowseQueue => self.browse.set_queue(queue),
             }
         }
+        let active = self.browse.collecting();
+        match self.browse.collect_dialog.show(ctx, self.info.display_name(), &config.collectors, active) {
+            CollectAction::Apply(cfg) => self.handle.set_collectors(vec![cfg]),
+            CollectAction::Disable => self.handle.set_collectors(Vec::new()),
+            CollectAction::SavePreset(cfg) => return Some(cfg),
+            CollectAction::None => {}
+        }
+        None
+    }
+
+    /// Start collection filters (used by `--collect`).
+    pub fn set_collectors(&self, collectors: Vec<CollectorConfig>) {
+        self.handle.set_collectors(collectors);
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
