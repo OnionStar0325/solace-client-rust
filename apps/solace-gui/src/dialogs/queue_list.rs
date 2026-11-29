@@ -43,6 +43,8 @@ pub struct QueueListDialog {
     counted_at: Option<DateTime<Local>>,
     error: Option<String>,
     filter: String,
+    /// Count consumers as soon as the list arrives (screenshots).
+    auto_count: bool,
 }
 
 impl QueueListDialog {
@@ -59,7 +61,12 @@ impl QueueListDialog {
             counted_at: None,
             error: None,
             filter: String::new(),
+            auto_count: false,
         }
+    }
+
+    pub fn count_when_loaded(&mut self) {
+        self.auto_count = true;
     }
 
     pub fn open(&mut self, target: QueueTarget, connector: Arc<dyn Connector>, info: ConnectionInfo, notify: Notify) {
@@ -103,6 +110,12 @@ impl QueueListDialog {
                         self.queues = q;
                         self.counted.clear();
                         self.counted_at = None;
+                        if std::mem::take(&mut self.auto_count) {
+                            self.loading = None;
+                            let names = self.queues.iter().map(|q| q.queue_name.clone()).collect();
+                            self.count(names);
+                            return;
+                        }
                     }
                     Err(e) => self.error = Some(e),
                 }

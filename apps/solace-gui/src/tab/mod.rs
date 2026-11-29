@@ -84,6 +84,8 @@ pub struct SessionTab {
     queues: QueueListDialog,
     unseen: [usize; 2],
     auto_browse: bool,
+    /// Screenshot helper: open the queue picker once browsing runs.
+    debug_queues: bool,
 }
 
 impl SessionTab {
@@ -111,6 +113,7 @@ impl SessionTab {
             mode,
             unseen: [0; 2],
             auto_browse: mode == Mode::Browse,
+            debug_queues: false,
         }
     }
 
@@ -209,6 +212,11 @@ impl SessionTab {
     /// Floating windows owned by this tab. Returns a collector preset the
     /// user asked to save to the configuration file.
     pub fn windows(&mut self, ctx: &egui::Context, config: &AppConfig) -> Option<CollectorConfig> {
+        if self.debug_queues && self.browse.running() {
+            self.debug_queues = false;
+            self.queues.open(QueueTarget::BrowseQueue, self.connector.clone(), self.info.clone(), self.notify.clone());
+            self.queues.count_when_loaded();
+        }
         if let Some((target, queue)) = self.queues.show(ctx, self.info.display_name()) {
             match target {
                 QueueTarget::SendDestination => self.exchange.set_destination_queue(queue),
@@ -224,6 +232,41 @@ impl SessionTab {
             CollectAction::None => {}
         }
         None
+    }
+
+    /// Screenshot helper: open the collect dialog, loaded with `preset`.
+    pub fn debug_collect(&mut self, preset: Option<&CollectorConfig>) {
+        if let Some(p) = preset {
+            self.browse.collect_dialog.load(p);
+        }
+        self.browse.collect_dialog.open = true;
+    }
+
+    /// Screenshot helper: queue picker with consumer counts (opened once
+    /// the browse flow runs, so it is counted).
+    pub fn debug_queues(&mut self) {
+        self.debug_queues = true;
+    }
+
+    /// Screenshot helper: publish `body` with Listen reply once connected.
+    pub fn debug_send(&mut self, body: &str) {
+        self.exchange.debug_send(body);
+    }
+
+    /// Screenshot helper: search the log of the current mode.
+    pub fn debug_search(&mut self, text: &str) {
+        match self.mode {
+            Mode::Exchange => self.exchange.log.debug_search(text),
+            Mode::Browse => self.browse.log.debug_search(text),
+        }
+    }
+
+    /// Screenshot helper: select the newest message of the current mode.
+    pub fn debug_select(&mut self) {
+        match self.mode {
+            Mode::Exchange => self.exchange.log.debug_select(),
+            Mode::Browse => self.browse.log.debug_select(),
+        }
     }
 
     /// Start collection filters (used by `--collect`).

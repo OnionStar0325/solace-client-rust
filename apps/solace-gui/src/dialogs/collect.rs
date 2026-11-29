@@ -47,7 +47,7 @@ impl CollectDialog {
         }
     }
 
-    fn load(&mut self, cfg: &CollectorConfig) {
+    pub fn load(&mut self, cfg: &CollectorConfig) {
         self.name = cfg.name.clone();
         self.patterns = cfg.patterns.join("\n");
         self.output = cfg.output.clone();

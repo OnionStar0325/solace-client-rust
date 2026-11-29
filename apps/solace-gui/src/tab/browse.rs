@@ -63,6 +63,10 @@ impl BrowseView {
         self.collectors = collectors;
     }
 
+    pub fn running(&self) -> bool {
+        self.state == FlowState::Running
+    }
+
     pub fn collecting(&self) -> bool {
         !self.collectors.is_empty()
     }

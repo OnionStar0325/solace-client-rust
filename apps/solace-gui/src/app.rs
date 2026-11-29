@@ -144,37 +144,61 @@ impl SolaceApp {
         app
     }
 
-    /// Visual checks with SOLACE_GUI_SCREENSHOT (no clicking available):
-    /// `SOLACE_GUI_DEBUG_OPEN=settings` opens Settings, `=confirm` also shows
-    /// the reset confirmation for the open tabs as if their host changed,
-    /// `=font` opens View > Font…, `=stream` switches browse logs to the stream view,
-    /// `=new` opens the New session dialog.
+    /// Visual checks and manual screenshots with SOLACE_GUI_SCREENSHOT (no
+    /// clicking available). `SOLACE_GUI_DEBUG_OPEN` is a comma separated list:
+    /// `settings`, `confirm` (reset confirmation as if the hosts changed),
+    /// `font`, `stream` (browse stream view), `light`, `new[=search]`, and for
+    /// the last opened tab `collect`, `queues` (picker + consumer counts),
+    /// `send` (publish `SOLACE_GUI_DEBUG_BODY` to topic demo/orders/kr with
+    /// Listen reply on the reply queue), `search=TEXT`,
+    /// `select` (newest message).
     fn debug_open(&mut self, ctx: &egui::Context) {
-        let Ok(what) = std::env::var("SOLACE_GUI_DEBUG_OPEN") else { return };
-        if what == "new" {
-            self.new_tab.open(&self.config);
-            return;
+        let Ok(list) = std::env::var("SOLACE_GUI_DEBUG_OPEN") else { return };
+        for token in list.split(',').map(str::trim) {
+            let (what, arg) = token.split_once('=').unwrap_or((token, ""));
+            self.debug_one(ctx, what, arg);
         }
-        if what == "stream" {
-            ctx.data_mut(|d| d.insert_persisted(crate::message_log::stream_key(), true));
-            return;
-        }
-        if what == "font" {
-            self.font_dialog.open(&self.font_settings, ctx);
-            return;
-        }
-        self.settings.open(self.config_path.as_deref());
-        if what == "confirm" {
-            let original = self.config.clone();
-            let mut edited = original.clone();
-            for c in &mut edited.connections {
-                c.host_name.push_str("-changed");
+    }
+
+    fn debug_one(&mut self, ctx: &egui::Context, what: &str, arg: &str) {
+        let preset = self.config.collectors.first().cloned();
+        let tab = self.tabs.last_mut();
+        match (what, tab) {
+            ("new", _) => {
+                self.new_tab.open(&self.config);
+                self.new_tab.debug_search(arg);
             }
-            let open: Vec<String> = self.tabs.iter().map(|t| t.alias().to_string()).collect();
-            let changes = affected_tabs(&original, &edited, &open);
-            let path = self.config_path.clone().unwrap_or_default();
-            self.pending_save = Some(PendingSave { path, config: edited, changes });
+            ("stream", _) => ctx.data_mut(|d| d.insert_persisted(crate::message_log::stream_key(), true)),
+            ("font", _) => self.font_dialog.open(&self.font_settings, ctx),
+            ("light", _) => {
+                self.dark = false;
+                theme::apply(ctx, false, &self.font_settings);
+            }
+            ("settings", _) => self.settings.open(self.config_path.as_deref()),
+            ("collect", Some(tab)) => tab.debug_collect(preset.as_ref()),
+            ("queues", Some(tab)) => tab.debug_queues(),
+            ("send", Some(tab)) => {
+                let body = std::env::var("SOLACE_GUI_DEBUG_BODY").unwrap_or_else(|_| arg.to_string());
+                tab.debug_send(&body);
+            }
+            ("search", Some(tab)) => tab.debug_search(arg),
+            ("select", Some(tab)) => tab.debug_select(),
+            ("confirm", _) => self.debug_confirm(),
+            (other, _) => tracing::warn!(token = other, "unknown SOLACE_GUI_DEBUG_OPEN token"),
         }
+    }
+
+    fn debug_confirm(&mut self) {
+        self.settings.open(self.config_path.as_deref());
+        let original = self.config.clone();
+        let mut edited = original.clone();
+        for c in &mut edited.connections {
+            c.host_name.push_str("-changed");
+        }
+        let open: Vec<String> = self.tabs.iter().map(|t| t.alias().to_string()).collect();
+        let changes = affected_tabs(&original, &edited, &open);
+        let path = self.config_path.clone().unwrap_or_default();
+        self.pending_save = Some(PendingSave { path, config: edited, changes });
     }
 
     fn set_language(&mut self, code: Option<String>) {

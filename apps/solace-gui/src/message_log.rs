@@ -78,6 +78,8 @@ pub struct MessageLog {
     /// Bumped when the records / the match set are replaced (stream layout).
     store_epoch: u64,
     match_epoch: u64,
+    debug_select: bool,
+    debug_goto: bool,
 }
 
 /// Shared List / Stream choice (persisted with the egui memory).
@@ -114,6 +116,8 @@ impl MessageLog {
             layout: stream::Layout::default(),
             store_epoch: 0,
             match_epoch: 0,
+            debug_select: false,
+            debug_goto: false,
         }
     }
 
@@ -195,6 +199,18 @@ impl MessageLog {
     pub fn clear(&mut self) {
         self.store.clear();
         self.reset_view();
+    }
+
+    /// Screenshot helper: type `text` into the search field.
+    pub fn debug_search(&mut self, text: &str) {
+        self.search_text = text.to_string();
+        self.set_query(text);
+        self.debug_goto = true;
+    }
+
+    /// Screenshot helper: keep the newest message selected.
+    pub fn debug_select(&mut self) {
+        self.debug_select = true;
     }
 
     /// Turning Auto scroll on jumps to the newest row on the next frame.
@@ -312,6 +328,14 @@ impl MessageLog {
     /// Draw search bar, list and detail pane into `ui`.
     pub fn ui(&mut self, ui: &mut Ui, allow_use: bool) -> LogAction {
         self.poll_search(ui.ctx());
+        if self.debug_goto && self.match_count() > 0 && self.search_due.is_none() {
+            self.debug_goto = false;
+            self.goto_match(0);
+        }
+        if self.debug_select && !self.store.is_empty() {
+            // Follows the newest message (screenshots only).
+            self.selected = Some(self.store.end_seq() - 1);
+        }
         if self.stream_enabled && !self.stream_loaded {
             self.stream_view = ui.data_mut(|d| d.get_persisted::<bool>(stream_key())).unwrap_or(false);
             self.stream_loaded = true;

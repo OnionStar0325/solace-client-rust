@@ -42,6 +42,8 @@ pub struct ExchangeView {
     recv_topics: String,
     consume_state: FlowState,
     pub log: MessageLog,
+    /// Screenshot helper: body to publish once connected.
+    debug_send: Option<String>,
 }
 
 impl ExchangeView {
@@ -65,7 +67,12 @@ impl ExchangeView {
             recv_topics: String::new(),
             consume_state: FlowState::Idle,
             log: MessageLog::new(id.with("log"), LogStore::memory(capacity)),
+            debug_send: None,
         }
+    }
+
+    pub fn debug_send(&mut self, body: &str) {
+        self.debug_send = Some(body.to_string());
     }
 
     pub fn reset_flow(&mut self) {
@@ -125,6 +132,18 @@ impl ExchangeView {
     pub fn ui(&mut self, ui: &mut egui::Ui, handle: &SessionHandle, shared: &Shared<'_>, connected: bool) -> ViewAction {
         let mut action = ViewAction::None;
         let p = theme::palette(ui);
+        if connected {
+            if let Some(body) = self.debug_send.take() {
+                self.dest_kind = DestKind::Topic;
+                self.dest = "demo/orders/kr".into();
+                self.send_mode = SendMode::Publish;
+                self.listen_reply = true;
+                self.reply_kind = DestKind::Queue;
+                self.editor = body.clone();
+                self.send(handle, shared);
+                self.editor = body;
+            }
+        }
 
         widgets::toolbar(ui, |ui| {
             widgets::segmented(ui, &mut self.dest_kind, &[(DestKind::Queue, dest_label(DestKind::Queue)), (DestKind::Topic, dest_label(DestKind::Topic))]);

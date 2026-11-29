@@ -53,6 +53,11 @@ impl NewTabDialog {
         self.select(config, self.profile.min(config.connections.len().saturating_sub(1)));
     }
 
+    /// Screenshot helper: pre-typed search text.
+    pub fn debug_search(&mut self, text: &str) {
+        self.search = text.to_string();
+    }
+
     fn select(&mut self, config: &AppConfig, idx: usize) {
         self.profile = idx;
         self.draft = config.connections.get(idx).cloned().unwrap_or_default();

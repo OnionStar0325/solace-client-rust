@@ -10,6 +10,13 @@
 | CLI | `-a -f` 템플릿 전송 | `send` / `request` / `browse` / `consume` / `queues` / `profiles` (기존 `-a -f` 문법 호환) |
 | 설정 | `connectioninfo.json`, `aliases.yaml` | 같은 파일 그대로 사용 (+ 선택 키) |
 
+> **AI 생성 소프트웨어** — 이 Rust 변환 버전(코드, 테스트, 설명서)은 AI로 생성되었습니다.
+> 운영 환경에 쓰기 전에 직접 검토·시험하십시오.
+> *AI-generated software: this Rust conversion (code, tests, manual) was generated with AI. Review and test before production use.*
+
+- 사용 설명서 (영문/한글, 스크린샷, PDF 출력): [docs/manual/index.html](docs/manual/index.html)
+- 라이선스: [MIT](LICENSE)
+
 ## 구조
 
 ```
@@ -305,3 +312,10 @@ Linux aarch64(Ubuntu 20.04, oci-vm1)에서 네이티브 빌드·clippy·단위 �
 - Listen reply 는 전송마다 응답 큐에 selector flow 를 bind/unbind 하므로 원거리 브로커에서 전송당 수 RTT 가 걸립니다(RTT 209 ms 에서 약 1.9 s).
 - macOS 는 CI 설정만 있고 직접 빌드·실행 검증은 하지 않았습니다.
 - TLS 인증서 설정, Kerberos 등 고급 세션 속성은 아직 노출하지 않았습니다.
+
+## 라이선스
+
+MIT — [LICENSE](LICENSE). 앱 아이콘은 원본 프로젝트의 것(MIT, `assets/LICENSE-icon.txt`).
+Solace C API(`libsolclient`)는 포함하지 않으며 Solace 의 라이선스로 배포됩니다.
+
+설명서 스크린샷 다시 만들기: GUI 의 `SOLACE_GUI_SCREENSHOT` / `SOLACE_GUI_DEBUG_OPEN` (`apps/solace-gui/src/app.rs` `debug_open` 참고).

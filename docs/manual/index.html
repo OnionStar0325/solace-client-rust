@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solace Client Manual</title>
+<style>
+  :root {
+    --bg: #ffffff; --panel: #f5f6f8; --text: #1d2027; --dim: #5d6472; --line: #dfe2e7;
+    --accent: #0a8f6b; --accent-soft: #e3f4ee; --warn-bg: #fff6e0; --warn-line: #e8b440; --code: #f0f2f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #16181d; --panel: #1d2027; --text: #e4e6ea; --dim: #9aa1ad; --line: #2c3039;
+      --accent: #2fc495; --accent-soft: #17352c; --warn-bg: #33290f; --warn-line: #a7801f; --code: #23262e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.6 "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+  html[lang="en"] .ko, html[lang="ko"] .en { display: none !important; }
+  a { color: var(--accent); }
+  header.bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; align-items: center;
+               padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header.bar img { width: 26px; height: 26px; }
+  header.bar .title { font-weight: 600; margin-right: auto; }
+  button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--text); cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); }
+  nav.toc { position: sticky; top: 49px; align-self: start; height: calc(100vh - 49px); overflow: auto;
+            padding: 16px 12px; border-right: 1px solid var(--line); font-size: 14px; }
+  nav.toc a { display: block; padding: 3px 8px; border-radius: 4px; color: var(--text); text-decoration: none; }
+  nav.toc a:hover { background: var(--accent-soft); }
+  nav.toc a.sub { padding-left: 20px; color: var(--dim); }
+  main { max-width: 1060px; padding: 8px 32px 64px; }
+  h1 { font-size: 28px; margin: 24px 0 4px; }
+  h2 { font-size: 22px; margin: 40px 0 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 26px 0 6px; }
+  .meta { color: var(--dim); margin: 0 0 16px; }
+  ul { padding-left: 20px; margin: 6px 0; }
+  li { margin: 2px 0; }
+  code, kbd { font-family: Consolas, "D2Coding", ui-monospace, monospace; font-size: 13px;
+              background: var(--code); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow-x: auto; font-size: 13px; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--panel); }
+  figure { margin: 10px 0 18px; }
+  figure img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; }
+  figcaption { color: var(--dim); font-size: 13px; margin-top: 4px; }
+  .notice { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+  .notice strong { display: block; margin-bottom: 2px; }
+  @media (max-width: 860px) {
+    .layout { display: block; }
+    nav.toc { display: none; }
+    main { padding: 8px 16px 48px; }
+  }
+  @page { size: A4; margin: 14mm 12mm; }
+  @media print {
+    :root { --bg: #fff; --panel: #f3f4f6; --text: #000; --dim: #444; --line: #ccc; --code: #f1f2f4; }
+    header.bar, nav.toc { display: none; }
+    .layout { display: block; }
+    main { max-width: none; padding: 0; }
+    h2 { border-top: none; margin-top: 18px; }
+    h2#gui, h2#cli { break-before: page; }
+    h2, h3 { break-after: avoid; }
+    figure, pre, table, .notice, li { break-inside: avoid; }
+    figure img { max-height: 105mm; width: auto; max-width: 100%; }
+    a { color: inherit; text-decoration: none; }
+    pre { white-space: pre-wrap; word-break: break-all; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <img src="../../assets/icon-256.png" alt="">
+  <span class="title"><span class="en">Solace Client — User Manual</span><span class="ko">Solace Client — 사용 설명서</span></span>
+  <button id="lang-en" type="button" onclick="setLang('en')">English</button>
+  <button id="lang-ko" type="button" onclick="setLang('ko')">한국어</button>
+  <button class="primary" type="button" onclick="window.print()"><span class="en">Print / Save PDF</span><span class="ko">인쇄 / PDF 저장</span></button>
+</header>
+
+<div class="layout">
+<nav class="toc">
+  <a href="#notice"><span class="en">Notice &amp; license</span><span class="ko">공지 및 라이선스</span></a>
+  <a href="#overview"><span class="en">Overview</span><span class="ko">개요</span></a>
+  <a href="#install"><span class="en">Install &amp; run</span><span class="ko">설치 및 실행</span></a>
+  <a href="#config"><span class="en">Configuration</span><span class="ko">설정 파일</span></a>
+  <a href="#gui"><span class="en">Desktop app</span><span class="ko">데스크톱 앱</span></a>
+  <a class="sub" href="#start"><span class="en">Start screen &amp; tabs</span><span class="ko">시작 화면과 탭</span></a>
+  <a class="sub" href="#new-session"><span class="en">New session</span><span class="ko">새 세션</span></a>
+  <a class="sub" href="#exchange"><span class="en">Send / Receive</span><span class="ko">송신 / 수신</span></a>
+  <a class="sub" href="#browse"><span class="en">Browse: list</span><span class="ko">브라우즈: 목록</span></a>
+  <a class="sub" href="#stream"><span class="en">Browse: stream</span><span class="ko">브라우즈: 스트림</span></a>
+  <a class="sub" href="#search"><span class="en">Search</span><span class="ko">검색</span></a>
+  <a class="sub" href="#topics"><span class="en">Topic monitor</span><span class="ko">토픽 모니터</span></a>
+  <a class="sub" href="#collect"><span class="en">Collectors</span><span class="ko">수집 필터</span></a>
+  <a class="sub" href="#queues"><span class="en">Queue picker</span><span class="ko">큐 선택</span></a>
+  <a class="sub" href="#settings"><span class="en">Settings</span><span class="ko">설정</span></a>
+  <a class="sub" href="#font"><span class="en">Fonts</span><span class="ko">글꼴</span></a>
+  <a class="sub" href="#theme"><span class="en">Theme &amp; language</span><span class="ko">테마와 언어</span></a>
+  <a class="sub" href="#keys"><span class="en">Shortcuts</span><span class="ko">단축키</span></a>
+  <a href="#cli">CLI</a>
+  <a href="#files"><span class="en">Files &amp; locations</span><span class="ko">파일 위치</span></a>
+  <a href="#license"><span class="en">License</span><span class="ko">라이선스</span></a>
+</nav>
+
+<main>
+<h1><span class="en">Solace Client (Rust) — User Manual</span><span class="ko">Solace Client (Rust) — 사용 설명서</span></h1>
+<p class="meta"><span class="en">Version 0.2.0 · Windows / macOS / Linux · desktop app <code>solace-client</code> + CLI <code>solace-cli</code></span><span class="ko">버전 0.2.0 · Windows / macOS / Linux · 데스크톱 앱 <code>solace-client</code> + CLI <code>solace-cli</code></span></p>
+
+<!-- ============================================================ -->
+<h2 id="notice" class="first"><span class="en">Notice &amp; license</span><span class="ko">공지 및 라이선스</span></h2>
+<div class="notice en">
+  <strong>AI-generated software</strong>
+  <ul>
+    <li>This Rust conversion of <a href="https://github.com/OnionStar0325/SolaceClient">SolaceClient</a> (.NET) — code, tests and this manual — was generated with AI.</li>
+    <li>Review and test it in your own environment before production use.</li>
+  </ul>
+</div>
+<div class="notice ko">
+  <strong>AI 생성 소프트웨어</strong>
+  <ul>
+    <li><a href="https://github.com/OnionStar0325/SolaceClient">SolaceClient</a>(.NET)를 변환한 이 Rust 버전(코드, 테스트, 이 설명서)은 AI로 생성되었습니다.</li>
+    <li>운영 환경에 쓰기 전에 직접 검토·시험하십시오.</li>
+  </ul>
+</div>
+<ul class="en">
+  <li>License: MIT (<a href="../../LICENSE">LICENSE</a>).</li>
+  <li>App icon: taken from the original project, MIT (<code>assets/LICENSE-icon.txt</code>).</li>
+</ul>
+<ul class="ko">
+  <li>라이선스: MIT (<a href="../../LICENSE">LICENSE</a>).</li>
+  <li>앱 아이콘: 원본 프로젝트의 아이콘, MIT (<code>assets/LICENSE-icon.txt</code>).</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="overview"><span class="en">Overview</span><span class="ko">개요</span></h2>
+<ul class="en">
+  <li>Solace PubSub+ client: desktop app + command-line tool.</li>
+  <li>One tab = one broker session; each tab has <b>Send / Receive</b> and <b>Browse</b> modes.</li>
+  <li>Both modes keep running in the background; the tab shows unread counts.</li>
+  <li>Browse writes messages to a disk spool; memory keeps an index + the newest messages.</li>
+  <li>Collectors store matching messages in JSON Lines or SQLite.</li>
+  <li>Same <code>connectioninfo.json</code> / <code>aliases.yaml</code> as the original client.</li>
+  <li>UI languages: English, Korean.</li>
+</ul>
+<ul class="ko">
+  <li>Solace PubSub+ 클라이언트: 데스크톱 앱 + 명령줄 도구.</li>
+  <li>탭 1개 = 브로커 세션 1개. 탭마다 <b>송신 / 수신</b> 모드와 <b>브라우즈</b> 모드.</li>
+  <li>두 모드는 백그라운드에서 계속 동작. 탭에 안 읽은 건수 표시.</li>
+  <li>브라우즈 메시지는 디스크 스풀에 기록. 메모리에는 인덱스 + 최신 메시지만 유지.</li>
+  <li>수집 필터: 일치하는 메시지를 JSON Lines 또는 SQLite에 저장.</li>
+  <li>원본과 같은 <code>connectioninfo.json</code> / <code>aliases.yaml</code> 사용.</li>
+  <li>UI 언어: 영어, 한국어.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="install"><span class="en">Install &amp; run</span><span class="ko">설치 및 실행</span></h2>
+<h3><span class="en">Build</span><span class="ko">빌드</span></h3>
+<ul class="en"><li>Rust 1.82 or later.</li><li>Linux runtime: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, a CJK font for Korean.</li></ul>
+<ul class="ko"><li>Rust 1.82 이상.</li><li>Linux 실행: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, 한글 표시용 CJK 글꼴.</li></ul>
+<pre><code>cargo build --release
+# target/release/solace-client(.exe)   desktop app
+# target/release/solace-cli(.exe)      CLI
+sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian</code></pre>
+<h3><span class="en">Solace C library</span><span class="ko">Solace C 라이브러리</span></h3>
+<ul class="en">
+  <li>Needed only to connect to a real broker (not to build).</li>
+  <li>Windows <code>libsolclient.dll</code> (+ <code>libcrypto*.dll</code>, <code>libssl*.dll</code>), macOS <code>libsolclient.dylib</code>, Linux <code>libsolclient.so</code>.</li>
+  <li>Search order: <code>--lib</code> / <code>SOLCLIENT_LIB</code> → <code>SolclientLibrary</code> in the config → exe folder → working folder → OS paths.</li>
+  <li>A file path or its folder (e.g. <code>lib\win-x64</code>) is accepted.</li>
+  <li>No broker: <code>--mock</code> (in-process broker with <code>DEV/QUEUE</code>, <code>REPLY/DEV/QUEUE</code>, <code>DEMO/TICKER</code>).</li>
+</ul>
+<ul class="ko">
+  <li>빌드에는 불필요, 실제 브로커 접속 시에만 필요.</li>
+  <li>Windows <code>libsolclient.dll</code> (+ <code>libcrypto*.dll</code>, <code>libssl*.dll</code>), macOS <code>libsolclient.dylib</code>, Linux <code>libsolclient.so</code>.</li>
+  <li>검색 순서: <code>--lib</code> / <code>SOLCLIENT_LIB</code> → 설정의 <code>SolclientLibrary</code> → 실행 파일 폴더 → 작업 폴더 → OS 경로.</li>
+  <li>파일 경로 또는 그 폴더(예: <code>lib\win-x64</code>) 지정 가능.</li>
+  <li>브로커 없이 체험: <code>--mock</code> (프로세스 내 브로커: <code>DEV/QUEUE</code>, <code>REPLY/DEV/QUEUE</code>, <code>DEMO/TICKER</code>).</li>
+</ul>
+<h3><span class="en">Start options</span><span class="ko">시작 옵션</span></h3>
+<pre><code>solace-client                                   # start screen
+solace-client --open Dev --open Stage           # two tabs
+solace-client --open Dev --mode browse          # browse the profile queue
+solace-client --open Dev --topics "orders/>, alerts/*"
+solace-client --open Dev --mode browse --collect bulk-orders
+solace-client --lang ko                         # UI language for this run
+solace-client --mock</code></pre>
+
+<!-- ============================================================ -->
+<h2 id="config"><span class="en">Configuration</span><span class="ko">설정 파일</span></h2>
+<ul class="en">
+  <li>File: <code>connectioninfo.json</code>. Edit it in the app (File &gt; Settings…) or by hand.</li>
+  <li>Search order: <code>--config</code> / <code>SOLACE_CONFIG</code> → working folder → exe folder → user config folder.</li>
+  <li>User config folder: Windows <code>%APPDATA%\solace-client</code>, macOS <code>~/Library/Application Support/solace-client</code>, Linux <code>~/.config/solace-client</code>.</li>
+  <li>The original single-connection format is also read.</li>
+</ul>
+<ul class="ko">
+  <li>파일: <code>connectioninfo.json</code>. 앱(파일 &gt; 설정…) 또는 직접 편집.</li>
+  <li>검색 순서: <code>--config</code> / <code>SOLACE_CONFIG</code> → 작업 폴더 → 실행 파일 폴더 → 사용자 설정 폴더.</li>
+  <li>사용자 설정 폴더: Windows <code>%APPDATA%\solace-client</code>, macOS <code>~/Library/Application Support/solace-client</code>, Linux <code>~/.config/solace-client</code>.</li>
+  <li>원본의 단일 접속 형식도 읽음.</li>
+</ul>
+<pre><code>{
+  "ConnInfoList": [
+    { "Alias": "Dev", "HostName": "tcp://broker:55555", "VPNName": "default",
+      "QueueName": "IT/QUEUE", "UserName": "admin", "Password": "admin",
+      "SEMPHostName": "http://broker:8080", "ReplyQueueName": "REPLY/DEV/QUEUE" }
+  ],
+  "TimeKeyVariable": "TimeKey",
+  "ExcludePatterns": ["\"TESTID\""],
+  "MaxRecords": 5000, "ReplyTimeoutMs": 5000, "RequestTimeoutMs": 5000,
+  "SolclientLibrary": "lib",
+  "SpoolEnabled": true, "SpoolMaxMB": 2048, "SpoolSegmentMB": 256, "HotMaxMB": 256,
+  "Collectors": [
+    { "Name": "bulk-orders", "Patterns": ["\"type\":\\s*\"BULK\""], "Output": "collect/bulk-orders.db" }
+  ]
+}</code></pre>
+<table class="en">
+  <tr><th>Key</th><th>Meaning</th></tr>
+  <tr><td><code>ConnInfoList</code></td><td>Profiles: alias, host, VPN, user, password, default queue, SEMP URL, reply queue; per-profile <code>TimeKeyVariable</code>, <code>ExcludePatterns</code>.</td></tr>
+  <tr><td><code>TimeKeyVariable</code></td><td>Variable name for the time key (<code>${TimeKey}</code> = <code>yyyyMMddHHmmssfffffff</code>).</td></tr>
+  <tr><td><code>ExcludePatterns</code></td><td>Regex list; matching browse messages are dropped (Exclude switch).</td></tr>
+  <tr><td><code>MaxRecords</code></td><td>Records kept in a memory log / hot window.</td></tr>
+  <tr><td><code>ReplyTimeoutMs</code>, <code>RequestTimeoutMs</code></td><td>Listen reply / request wait time.</td></tr>
+  <tr><td><code>SolclientLibrary</code></td><td>libsolclient file or folder.</td></tr>
+  <tr><td><code>SpoolEnabled</code>, <code>SpoolDir</code>, <code>SpoolMaxMB</code>, <code>SpoolSegmentMB</code>, <code>HotMaxMB</code></td><td>Browse spool: on/off, folder, disk cap, segment size, memory window.</td></tr>
+  <tr><td><code>Collectors</code></td><td>Collector presets: <code>Name</code>, <code>Patterns</code>, <code>Output</code>, optional <code>Format</code> (<code>jsonl</code>/<code>sqlite</code>), <code>Table</code>.</td></tr>
+</table>
+<table class="ko">
+  <tr><th>키</th><th>의미</th></tr>
+  <tr><td><code>ConnInfoList</code></td><td>프로필: 별칭, 호스트, VPN, 사용자, 비밀번호, 기본 큐, SEMP URL, 응답 큐. 프로필별 <code>TimeKeyVariable</code>, <code>ExcludePatterns</code>.</td></tr>
+  <tr><td><code>TimeKeyVariable</code></td><td>타임 키 변수 이름 (<code>${TimeKey}</code> = <code>yyyyMMddHHmmssfffffff</code>).</td></tr>
+  <tr><td><code>ExcludePatterns</code></td><td>정규식 목록. 일치하는 브라우즈 메시지 제외(제외 스위치).</td></tr>
+  <tr><td><code>MaxRecords</code></td><td>메모리 로그 / 메모리 유지 구간 건수.</td></tr>
+  <tr><td><code>ReplyTimeoutMs</code>, <code>RequestTimeoutMs</code></td><td>응답 대기 / 요청 대기 시간.</td></tr>
+  <tr><td><code>SolclientLibrary</code></td><td>libsolclient 파일 또는 폴더.</td></tr>
+  <tr><td><code>SpoolEnabled</code>, <code>SpoolDir</code>, <code>SpoolMaxMB</code>, <code>SpoolSegmentMB</code>, <code>HotMaxMB</code></td><td>브라우즈 스풀: 사용 여부, 폴더, 디스크 상한, 세그먼트 크기, 메모리 유지 구간.</td></tr>
+  <tr><td><code>Collectors</code></td><td>수집 프리셋: <code>Name</code>, <code>Patterns</code>, <code>Output</code>, 선택 <code>Format</code>(<code>jsonl</code>/<code>sqlite</code>), <code>Table</code>.</td></tr>
+</table>
+<ul class="en">
+  <li>Message variables: <code>${1}</code>, <code>${2}</code>… (CLI arguments), <code>${TimeKey}</code>, <code>$[1,2,3]</code> (random digit from the list).</li>
+  <li>Passwords are stored in plain text in this file.</li>
+</ul>
+<ul class="ko">
+  <li>메시지 변수: <code>${1}</code>, <code>${2}</code>… (CLI 인자), <code>${TimeKey}</code>, <code>$[1,2,3]</code> (목록 중 무작위 숫자).</li>
+  <li>비밀번호는 이 파일에 평문으로 저장됨.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="gui"><span class="en">Desktop app</span><span class="ko">데스크톱 앱</span></h2>
+
+<h3 id="start"><span class="en">Start screen &amp; tabs</span><span class="ko">시작 화면과 탭</span></h3>
+<figure class="en"><img src="img/en/welcome.png" alt="Start screen"><figcaption>Start screen with the configured profiles.</figcaption></figure>
+<figure class="ko"><img src="img/ko/welcome.png" alt="시작 화면"><figcaption>설정된 프로필이 보이는 시작 화면.</figcaption></figure>
+<ul class="en">
+  <li><b>Connect</b>: open a tab in Send / Receive mode. <b>Browse</b>: open in Browse mode.</li>
+  <li><b>+</b> or <kbd>Ctrl+T</kbd>: New session dialog.</li>
+  <li>Tab dot color: green connected, yellow connecting, red failed / disconnected.</li>
+  <li>Status bar: library in use, config file, tab count, last message (toast).</li>
+</ul>
+<ul class="ko">
+  <li><b>연결</b>: 송신 / 수신 모드로 탭 열기. <b>브라우즈</b>: 브라우즈 모드로 열기.</li>
+  <li><b>+</b> 또는 <kbd>Ctrl+T</kbd>: 새 세션 창.</li>
+  <li>탭 점 색: 초록 연결됨, 노랑 연결 중, 빨강 실패 / 끊김.</li>
+  <li>상태 줄: 사용 중인 라이브러리, 설정 파일, 탭 수, 최근 알림.</li>
+</ul>
+
+<h3 id="new-session"><span class="en">New session</span><span class="ko">새 세션</span></h3>
+<figure class="en"><img src="img/en/new-session.png" alt="New session"><figcaption>Profile search ("prod") and connection form.</figcaption></figure>
+<figure class="ko"><img src="img/ko/new-session.png" alt="새 세션"><figcaption>프로필 검색("prod")과 접속 정보 입력.</figcaption></figure>
+<ul class="en">
+  <li>Type to filter profiles by alias, host, VPN, queue, user (all words must match).</li>
+  <li><kbd>↑</kbd>/<kbd>↓</kbd> move, <kbd>Enter</kbd> loads the profile, <kbd>Enter</kbd> again connects. Double-click connects.</li>
+  <li>Edit fields to connect with ad-hoc settings. <b>Save profile</b> writes it to <code>connectioninfo.json</code>.</li>
+  <li><b>Start in</b>: Send / Receive or Browse.</li>
+</ul>
+<ul class="ko">
+  <li>입력하면 별칭·호스트·VPN·큐·사용자로 프로필 필터(단어 모두 일치).</li>
+  <li><kbd>↑</kbd>/<kbd>↓</kbd> 이동, <kbd>Enter</kbd> 프로필 불러오기, 한 번 더 <kbd>Enter</kbd> 연결. 더블클릭 연결.</li>
+  <li>입력칸을 고쳐 임시 설정으로 연결 가능. <b>프로필 저장</b>: <code>connectioninfo.json</code>에 기록.</li>
+  <li><b>시작 모드</b>: 송신 / 수신 또는 브라우즈.</li>
+</ul>
+
+<h3 id="exchange"><span class="en">Send / Receive</span><span class="ko">송신 / 수신</span></h3>
+<figure class="en"><img src="img/en/exchange.png" alt="Send / Receive"><figcaption>Publish to a topic with Listen reply; the reply is selected in the log.</figcaption></figure>
+<figure class="ko"><img src="img/ko/exchange.png" alt="송신 / 수신"><figcaption>토픽에 발행 + 응답 대기. 로그에서 응답 선택.</figcaption></figure>
+<ul class="en">
+  <li>Destination: Queue or Topic, <b>…</b> picks a queue (SEMP).</li>
+  <li><b>Publish</b> (Persistent on/off) or <b>Request</b> (waits for the reply, <code>RequestTimeoutMs</code>).</li>
+  <li>Encoding: SDT stream (original client compatible) or Binary.</li>
+  <li><b>Listen reply</b>: sets reply-to (queue or topic) and matches the reply by correlation id.</li>
+  <li><b>Receive</b>: consume a queue (messages are removed) or subscribe to topics (<code>*</code>, <code>&gt;</code>).</li>
+  <li>Editor: <b>Send</b> / <kbd>Ctrl+Enter</kbd>, <b>Format JSON</b>, <b>Remove escapes</b>, history <kbd>Alt+↑/↓</kbd>, aliases expand on word + <kbd>Space</kbd>.</li>
+  <li>Variables expand on send: <code>${TimeKey}</code>, <code>$[1,2,3]</code>.</li>
+  <li>Log rows: SENT, REPLY, RECV, INFO, ERROR. Detail pane: <b>Copy</b>, <b>Use as message</b>.</li>
+</ul>
+<ul class="ko">
+  <li>대상: 큐 또는 토픽. <b>…</b>: 큐 선택(SEMP).</li>
+  <li><b>발행</b>(Persistent 선택) 또는 <b>요청</b>(응답 대기, <code>RequestTimeoutMs</code>).</li>
+  <li>인코딩: SDT 스트림(원본 호환) 또는 바이너리.</li>
+  <li><b>응답 대기</b>: reply-to(큐 또는 토픽) 지정, correlation id로 응답 매칭.</li>
+  <li><b>수신</b>: 큐 소비(메시지 삭제됨) 또는 토픽 구독(<code>*</code>, <code>&gt;</code>).</li>
+  <li>편집기: <b>전송</b> / <kbd>Ctrl+Enter</kbd>, <b>JSON 포맷</b>, <b>이스케이프 제거</b>, 히스토리 <kbd>Alt+↑/↓</kbd>, 별칭은 단어 + <kbd>Space</kbd>로 치환.</li>
+  <li>전송 시 변수 치환: <code>${TimeKey}</code>, <code>$[1,2,3]</code>.</li>
+  <li>로그 종류: SENT, REPLY, RECV, INFO, ERROR. 상세 창: <b>복사</b>, <b>메시지로 사용</b>.</li>
+</ul>
+
+<h3 id="browse"><span class="en">Browse: list</span><span class="ko">브라우즈: 목록</span></h3>
+<figure class="en"><img src="img/en/browse-list.png" alt="Browse list"><figcaption>Browsing IT/QUEUE (1,000 messages), newest selected, detail pane below.</figcaption></figure>
+<figure class="ko"><img src="img/ko/browse-list.png" alt="브라우즈 목록"><figcaption>IT/QUEUE(1,000건) 브라우즈, 최신 메시지 선택, 아래 상세 창.</figcaption></figure>
+<ul class="en">
+  <li>Non-destructive: messages stay on the queue.</li>
+  <li><b>Pause</b> / <b>Resume</b> stop the broker flow (no memory build-up). <b>Stop</b> ends the run.</li>
+  <li><b>Exclude (n)</b>: drop messages matching <code>ExcludePatterns</code>.</li>
+  <li><b>Format JSON</b>: store formatted JSON (flagged); off = raw, formatted only in the detail pane.</li>
+  <li><b>Keep spool</b>: keep the run's spool in <code>spool/kept/</code> after it ends.</li>
+  <li>Counters: received / excluded; log summary: messages, memory window, spool size.</li>
+  <li>Detail pane loads on a worker thread; draws the first 256 KB (<b>Show all</b> for more).</li>
+</ul>
+<ul class="ko">
+  <li>비파괴: 메시지는 큐에 그대로 남음.</li>
+  <li><b>일시 정지</b> / <b>재개</b>: 브로커 플로우 정지(메모리 누적 없음). <b>중지</b>: 실행 종료.</li>
+  <li><b>제외 (n)</b>: <code>ExcludePatterns</code> 일치 메시지 버림.</li>
+  <li><b>JSON 포맷</b>: 포맷된 JSON 저장(표시). 끄면 원문 저장, 상세 창에서만 포맷.</li>
+  <li><b>스풀 보관</b>: 실행 종료 후 스풀을 <code>spool/kept/</code>에 보관.</li>
+  <li>카운터: 수신 / 제외. 로그 요약: 건수, 메모리 유지 구간, 스풀 크기.</li>
+  <li>상세 창은 백그라운드에서 읽고 처음 256 KB만 그림(<b>모두 보기</b>로 전체).</li>
+</ul>
+
+<h3 id="stream"><span class="en">Browse: stream</span><span class="ko">브라우즈: 스트림</span></h3>
+<figure class="en"><img src="img/en/browse-stream.png" alt="Stream view"><figcaption>Stream view: bodies inline, long message collapsed to 20 lines.</figcaption></figure>
+<figure class="ko"><img src="img/ko/browse-stream.png" alt="스트림 보기"><figcaption>스트림 보기: 본문을 이어서 표시, 긴 메시지는 20줄로 접힘.</figcaption></figure>
+<ul class="en">
+  <li><b>List | Stream</b> switch in the search bar (remembered).</li>
+  <li>Per message: header (time, kind, ID, destination, size, <b>Copy</b>) + first 20 lines.</li>
+  <li><b>▼ N more lines</b> expands, <b>▲ Collapse</b> folds.</li>
+  <li>Bodies as stored; lines cut at 1,000 characters (horizontal scroll).</li>
+  <li>Only visible lines are read and drawn; fast with large spools.</li>
+</ul>
+<ul class="ko">
+  <li>검색 줄의 <b>목록 | 스트림</b> 전환(선택 유지).</li>
+  <li>메시지마다 머리 줄(시간, 종류, ID, 대상, 크기, <b>복사</b>) + 앞 20줄.</li>
+  <li><b>▼ N줄 더 보기</b>로 펼치고 <b>▲ 접기</b>로 접음.</li>
+  <li>본문은 저장된 그대로. 1,000자 넘는 줄은 잘림(가로 스크롤).</li>
+  <li>보이는 줄만 읽고 그려서 큰 스풀에서도 빠름.</li>
+</ul>
+
+<h3 id="search"><span class="en">Search</span><span class="ko">검색</span></h3>
+<figure class="en"><img src="img/en/search.png" alt="Search"><figcaption>Search "주문-0500": 1 hit, selected and highlighted.</figcaption></figure>
+<figure class="ko"><img src="img/ko/search.png" alt="검색"><figcaption>"주문-0500" 검색: 1건 일치, 선택 및 강조.</figcaption></figure>
+<ul class="en">
+  <li><kbd>Ctrl+F</kbd> focus, <kbd>Enter</kbd> next, <kbd>Shift+Enter</kbd> previous, ◀ ▶ buttons.</li>
+  <li>ASCII case-insensitive; Korean matches as typed.</li>
+  <li>Runs on a worker thread over memory and spool files (progress %); new messages are matched as they arrive.</li>
+  <li><b>Matches only</b>: show only hits. <b>Auto scroll</b>: follow new messages; scrolling up turns it off.</li>
+</ul>
+<ul class="ko">
+  <li><kbd>Ctrl+F</kbd> 검색창 이동, <kbd>Enter</kbd> 다음, <kbd>Shift+Enter</kbd> 이전, ◀ ▶ 버튼.</li>
+  <li>ASCII 대소문자 무시. 한글은 입력 그대로 일치.</li>
+  <li>백그라운드에서 메모리와 스풀 파일 검색(진행률 표시). 새 메시지는 도착할 때 검사.</li>
+  <li><b>일치 항목만</b>: 일치 메시지만 표시. <b>자동 스크롤</b>: 새 메시지 따라감, 위로 스크롤하면 꺼짐.</li>
+</ul>
+
+<h3 id="topics"><span class="en">Topic monitor</span><span class="ko">토픽 모니터</span></h3>
+<figure class="en"><img src="img/en/topics.png" alt="Topic monitor"><figcaption>Browse source Topic, subscription <code>demo/&gt;</code>.</figcaption></figure>
+<figure class="ko"><img src="img/ko/topics.png" alt="토픽 모니터"><figcaption>브라우즈 소스 토픽, 구독 <code>demo/&gt;</code>.</figcaption></figure>
+<ul class="en">
+  <li>Browse source <b>Topic</b>: direct subscriptions, comma separated, wildcards <code>*</code> (one level / prefix) and <code>&gt;</code> (rest).</li>
+  <li>Shows only messages published while subscribed.</li>
+  <li><b>Pause</b> unsubscribes: messages published meanwhile are not received.</li>
+  <li>Start option: <code>--topics "orders/&gt;, alerts/*"</code>.</li>
+</ul>
+<ul class="ko">
+  <li>브라우즈 소스 <b>토픽</b>: 다이렉트 구독, 쉼표 구분, 와일드카드 <code>*</code>(한 레벨 / 접두어), <code>&gt;</code>(나머지).</li>
+  <li>구독 중에 발행된 메시지만 표시.</li>
+  <li><b>일시 정지</b>는 구독 해제: 그동안 발행된 메시지는 받지 않음.</li>
+  <li>시작 옵션: <code>--topics "orders/&gt;, alerts/*"</code>.</li>
+</ul>
+
+<h3 id="collect"><span class="en">Collectors</span><span class="ko">수집 필터</span></h3>
+<figure class="en"><img src="img/en/collect.png" alt="Collectors"><figcaption>Preset "bulk-orders" running: 100 matched, 100 written to SQLite.</figcaption></figure>
+<figure class="ko"><img src="img/ko/collect.png" alt="수집 필터"><figcaption>프리셋 "bulk-orders" 실행 중: 100건 일치, SQLite에 100건 기록.</figcaption></figure>
+<ul class="en">
+  <li><b>Collect…</b> in the Browse toolbar: load a preset or enter patterns + output file.</li>
+  <li>Patterns: regex, one per line, any match. Applied after Exclude, on the body as received.</li>
+  <li>Stored body = what the log shows (formatted when Format JSON is on).</li>
+  <li>Output: <code>.db</code> / <code>.sqlite</code> / <code>.sqlite3</code> = SQLite (table <code>messages</code> by default), else JSON Lines. Appended across runs.</li>
+  <li><b>Start collecting</b>, <b>Apply (replace)</b>, <b>Stop collecting</b>, <b>Save preset</b> (to <code>Collectors</code>).</li>
+  <li>Toolbar shows matched / written per collector; errors in the tooltip.</li>
+  <li>SQLite WAL is checkpointed after each batch: the <code>.db</code> file alone is complete.</li>
+  <li>Bodies are stored unencrypted.</li>
+</ul>
+<ul class="ko">
+  <li>브라우즈 툴바 <b>수집…</b>: 프리셋 불러오기 또는 패턴 + 출력 파일 입력.</li>
+  <li>패턴: 정규식, 한 줄에 하나, 하나라도 일치. 제외 다음에, 받은 원문 본문에 적용.</li>
+  <li>저장 본문 = 로그에 보이는 내용(JSON 포맷이 켜져 있으면 포맷된 본문).</li>
+  <li>출력: <code>.db</code> / <code>.sqlite</code> / <code>.sqlite3</code> = SQLite(기본 테이블 <code>messages</code>), 그 외 JSON Lines. 실행마다 이어서 추가.</li>
+  <li><b>수집 시작</b>, <b>적용 (교체)</b>, <b>수집 중지</b>, <b>프리셋 저장</b>(<code>Collectors</code>에 기록).</li>
+  <li>툴바에 수집기별 일치 / 기록 건수, 오류는 툴팁.</li>
+  <li>SQLite WAL은 배치마다 반영: <code>.db</code> 파일 하나로 완결.</li>
+  <li>본문은 암호화 없이 저장.</li>
+</ul>
+
+<h3 id="queues"><span class="en">Queue picker</span><span class="ko">큐 선택</span></h3>
+<figure class="en"><img src="img/en/queues.png" alt="Queue picker"><figcaption>Queue list with consumer / browser counts (IT/QUEUE has 1 browser: this tab).</figcaption></figure>
+<figure class="ko"><img src="img/ko/queues.png" alt="큐 선택"><figcaption>컨슈머 / 브라우저 수가 표시된 큐 목록(IT/QUEUE 브라우저 1 = 이 탭).</figcaption></figure>
+<ul class="en">
+  <li>Opened by <b>…</b> next to a queue field. Needs <code>SEMPHostName</code>.</li>
+  <li>List: one paged SEMP v2 request. Filter by name, double-click to select.</li>
+  <li><b>Count consumers</b>: counts bound consumers (active + standby) and browsers of the listed queues only.</li>
+  <li>Counting costs one SEMP request per queue: narrow the filter on busy brokers.</li>
+</ul>
+<ul class="ko">
+  <li>큐 입력칸 옆 <b>…</b>로 열기. <code>SEMPHostName</code> 필요.</li>
+  <li>목록: SEMP v2 페이지 요청 1회. 이름 필터, 더블클릭으로 선택.</li>
+  <li><b>컨슈머 수 조회</b>: 목록에 보이는 큐만 바인딩된 컨슈머(활성 + 대기)와 브라우저 수 조회.</li>
+  <li>큐마다 SEMP 요청 1건: 운영 브로커에서는 필터로 대상을 좁힐 것.</li>
+</ul>
+
+<h3 id="settings"><span class="en">Settings</span><span class="ko">설정</span></h3>
+<figure class="en"><img src="img/en/settings.png" alt="Settings"><figcaption>File &gt; Settings…: Connections, General, Collectors.</figcaption></figure>
+<figure class="ko"><img src="img/ko/settings.png" alt="설정"><figcaption>파일 &gt; 설정…: 연결, 일반, 수집기.</figcaption></figure>
+<figure class="en"><img src="img/en/confirm.png" alt="Reset confirmation"><figcaption>Saving a changed profile of an open tab asks for confirmation.</figcaption></figure>
+<figure class="ko"><img src="img/ko/confirm.png" alt="초기화 확인"><figcaption>열린 탭의 프로필을 바꿔 저장하면 확인 창 표시.</figcaption></figure>
+<ul class="en">
+  <li>Create or edit <code>connectioninfo.json</code> (<b>Create settings file…</b> when none exists).</li>
+  <li><b>Connections</b>: add / copy / delete profiles, per-profile time key and exclude patterns.</li>
+  <li><b>General</b>: global time key and exclude, max records, timeouts, solClient library, spool.</li>
+  <li><b>Collectors</b>: collector presets.</li>
+  <li>Validation before saving (duplicate / empty aliases, regex, collector output and format).</li>
+  <li>Open tabs whose profile changed: <b>OK</b> reconnects them with the new settings (logs and collectors reset); deleted profiles close their tabs. <b>Cancel</b> does not save.</li>
+  <li>General and spool options apply to tabs opened after saving.</li>
+</ul>
+<ul class="ko">
+  <li><code>connectioninfo.json</code> 생성 또는 편집(파일이 없으면 <b>설정 파일 만들기…</b>).</li>
+  <li><b>연결</b>: 프로필 추가 / 복사 / 삭제, 프로필별 타임 키·제외 패턴.</li>
+  <li><b>일반</b>: 전역 타임 키·제외 패턴, 최대 레코드 수, 타임아웃, solClient 라이브러리, 스풀.</li>
+  <li><b>수집기</b>: 수집 프리셋.</li>
+  <li>저장 전 검증(별칭 중복 / 빈 값, 정규식, 수집 출력·형식).</li>
+  <li>프로필이 바뀐 열린 탭: <b>확인</b> = 새 설정으로 재연결(로그·수집 초기화), 삭제된 프로필의 탭은 닫힘. <b>취소</b> = 저장 안 함.</li>
+  <li>일반·스풀 옵션은 저장 뒤 새로 여는 탭부터 적용.</li>
+</ul>
+
+<h3 id="font"><span class="en">Fonts</span><span class="ko">글꼴</span></h3>
+<figure class="en"><img src="img/en/font.png" alt="Font dialog"><figcaption>View &gt; Font…: installed fonts, UI font and message font.</figcaption></figure>
+<figure class="ko"><img src="img/ko/font.png" alt="글꼴"><figcaption>보기 &gt; 글꼴…: 설치된 글꼴, UI 글꼴과 메시지 글꼴.</figcaption></figure>
+<ul class="en">
+  <li><b>UI font</b>: menus, buttons, labels. <b>Message font</b>: list, detail, editor.</li>
+  <li>Family from installed fonts (search, localized names), size 8–32 pt.</li>
+  <li>Message font list: monospace fonts; <b>Show all fonts</b> for the rest.</li>
+  <li>Live preview. <b>OK</b> keeps, <b>Cancel</b> / close restores, <b>Reset to default</b> = built-in fonts.</li>
+  <li>Missing glyphs fall back to built-in fonts, then the system CJK font.</li>
+</ul>
+<ul class="ko">
+  <li><b>UI 글꼴</b>: 메뉴, 버튼, 레이블. <b>메시지 글꼴</b>: 목록, 상세, 편집기.</li>
+  <li>설치된 글꼴에서 선택(검색, 한글 이름 표시), 크기 8–32 pt.</li>
+  <li>메시지 글꼴 목록은 고정폭 글꼴만. <b>모든 글꼴 표시</b>로 전체.</li>
+  <li>즉시 미리 보기. <b>확인</b> 유지, <b>취소</b> / 닫기 원래대로, <b>기본값으로</b> = 내장 글꼴.</li>
+  <li>없는 글자는 내장 글꼴 → 시스템 CJK 글꼴 순으로 대체.</li>
+</ul>
+
+<h3 id="theme"><span class="en">Theme &amp; language</span><span class="ko">테마와 언어</span></h3>
+<figure class="en"><img src="img/en/light.png" alt="Light theme"><figcaption>Light theme, stream view.</figcaption></figure>
+<figure class="ko"><img src="img/ko/light.png" alt="라이트 테마"><figcaption>라이트 테마, 스트림 보기.</figcaption></figure>
+<ul class="en">
+  <li>View &gt; Dark / Light.</li>
+  <li>View &gt; Language: System, English, 한국어. Applies immediately and is remembered.</li>
+  <li><code>--lang</code> overrides for one run; <code>SOLACE_LANG</code> overrides the system language.</li>
+  <li>CLI output stays English (script compatibility).</li>
+</ul>
+<ul class="ko">
+  <li>보기 &gt; 다크 / 라이트.</li>
+  <li>보기 &gt; 언어: 시스템, English, 한국어. 즉시 적용, 다음 실행에도 유지.</li>
+  <li><code>--lang</code>: 해당 실행에만 적용. <code>SOLACE_LANG</code>: 시스템 언어 대신 사용.</li>
+  <li>CLI 출력은 영어 유지(스크립트 호환).</li>
+</ul>
+
+<h3 id="keys"><span class="en">Shortcuts</span><span class="ko">단축키</span></h3>
+<table class="en">
+  <tr><th>Key</th><th>Action</th></tr>
+  <tr><td><kbd>Ctrl+T</kbd></td><td>New session</td></tr>
+  <tr><td><kbd>Ctrl+W</kbd></td><td>Close tab</td></tr>
+  <tr><td><kbd>Ctrl+Tab</kbd></td><td>Next tab</td></tr>
+  <tr><td><kbd>Ctrl+F</kbd></td><td>Search</td></tr>
+  <tr><td><kbd>Enter</kbd> / <kbd>Shift+Enter</kbd></td><td>Next / previous match (search field)</td></tr>
+  <tr><td><kbd>Ctrl+Enter</kbd></td><td>Send (editor)</td></tr>
+  <tr><td><kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd></td><td>Editor history</td></tr>
+</table>
+<table class="ko">
+  <tr><th>키</th><th>동작</th></tr>
+  <tr><td><kbd>Ctrl+T</kbd></td><td>새 세션</td></tr>
+  <tr><td><kbd>Ctrl+W</kbd></td><td>탭 닫기</td></tr>
+  <tr><td><kbd>Ctrl+Tab</kbd></td><td>다음 탭</td></tr>
+  <tr><td><kbd>Ctrl+F</kbd></td><td>검색</td></tr>
+  <tr><td><kbd>Enter</kbd> / <kbd>Shift+Enter</kbd></td><td>다음 / 이전 결과(검색창)</td></tr>
+  <tr><td><kbd>Ctrl+Enter</kbd></td><td>전송(편집기)</td></tr>
+  <tr><td><kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd></td><td>편집기 히스토리</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="cli">CLI</h2>
+<ul class="en">
+  <li>Connection from a profile (<code>-a</code>), command-line options, or both (options override).</li>
+  <li><code>--host</code>/<code>SOLACE_HOST</code>, <code>--vpn</code>/<code>SOLACE_VPN</code>, <code>-u</code>/<code>SOLACE_USER</code>, <code>--password-stdin</code> or <code>SOLACE_PASSWORD</code>, <code>--semp-host</code>/<code>SOLACE_SEMP_HOST</code>.</li>
+  <li>Avoid <code>--password</code>: other users can see it in the process list.</li>
+  <li>Original syntax still works: <code>solace-cli -a Dev -f template.json A B</code> (= <code>send</code>).</li>
+  <li>Exit code 1 when a send fails.</li>
+</ul>
+<ul class="ko">
+  <li>접속 정보: 프로필(<code>-a</code>), 명령줄 옵션, 또는 둘 다(옵션이 우선).</li>
+  <li><code>--host</code>/<code>SOLACE_HOST</code>, <code>--vpn</code>/<code>SOLACE_VPN</code>, <code>-u</code>/<code>SOLACE_USER</code>, <code>--password-stdin</code> 또는 <code>SOLACE_PASSWORD</code>, <code>--semp-host</code>/<code>SOLACE_SEMP_HOST</code>.</li>
+  <li><code>--password</code>는 피할 것: 같은 머신의 다른 사용자가 프로세스 목록에서 볼 수 있음.</li>
+  <li>원본 문법 호환: <code>solace-cli -a Dev -f template.json A B</code> (= <code>send</code>).</li>
+  <li>전송 실패 시 종료 코드 1.</li>
+</ul>
+<table class="en">
+  <tr><th>Command</th><th>Use</th></tr>
+  <tr><td><code>profiles</code></td><td>List profiles</td></tr>
+  <tr><td><code>queues</code></td><td>List queues (SEMP); <code>--filter</code>, <code>--json</code>, <code>--consumers</code></td></tr>
+  <tr><td><code>send</code></td><td>Send template messages; <code>-q</code>/<code>-t</code>, <code>--reply-queue</code>/<code>--reply-topic</code>, <code>--listen-reply</code>, <code>--direct</code>, <code>--dry-run</code>, <code>-y</code></td></tr>
+  <tr><td><code>request</code></td><td>Request/reply; <code>-q</code>/<code>-t</code>, <code>-m</code> or <code>-f</code>, <code>--timeout</code></td></tr>
+  <tr><td><code>browse</code></td><td>Browse a queue (non-destructive); <code>-n</code>, <code>--idle-timeout</code>, <code>--no-exclude</code>, <code>--raw</code>, <code>--output text|jsonl</code></td></tr>
+  <tr><td><code>consume</code></td><td>Consume a queue (removes messages)</td></tr>
+  <tr><td><code>receive</code></td><td>Consume a queue (<code>-q</code>, needs <code>--yes</code>) or subscribe to topics (<code>-t</code>, repeatable)</td></tr>
+</table>
+<table class="ko">
+  <tr><th>명령</th><th>용도</th></tr>
+  <tr><td><code>profiles</code></td><td>프로필 목록</td></tr>
+  <tr><td><code>queues</code></td><td>큐 목록(SEMP). <code>--filter</code>, <code>--json</code>, <code>--consumers</code></td></tr>
+  <tr><td><code>send</code></td><td>템플릿 메시지 전송. <code>-q</code>/<code>-t</code>, <code>--reply-queue</code>/<code>--reply-topic</code>, <code>--listen-reply</code>, <code>--direct</code>, <code>--dry-run</code>, <code>-y</code></td></tr>
+  <tr><td><code>request</code></td><td>요청/응답. <code>-q</code>/<code>-t</code>, <code>-m</code> 또는 <code>-f</code>, <code>--timeout</code></td></tr>
+  <tr><td><code>browse</code></td><td>큐 브라우즈(비파괴). <code>-n</code>, <code>--idle-timeout</code>, <code>--no-exclude</code>, <code>--raw</code>, <code>--output text|jsonl</code></td></tr>
+  <tr><td><code>consume</code></td><td>큐 소비(메시지 삭제)</td></tr>
+  <tr><td><code>receive</code></td><td>큐 소비(<code>-q</code>, <code>--yes</code> 필요) 또는 토픽 구독(<code>-t</code>, 반복 가능)</td></tr>
+</table>
+
+<h3><span class="en">Profiles and queues</span><span class="ko">프로필과 큐</span></h3>
+<figure><img src="img/cli/profiles.png" alt="solace-cli profiles"></figure>
+<figure><img src="img/cli/queues.png" alt="solace-cli queues --consumers"><figcaption><span class="en">CONSUMERS = bound consumer flows (active + standby), BROWSERS = browser flows, <code>?</code> = count failed.</span><span class="ko">CONSUMERS = 바인딩된 컨슈머 플로우(활성 + 대기), BROWSERS = 브라우저 플로우, <code>?</code> = 조회 실패.</span></figcaption></figure>
+
+<h3><span class="en">Send (dry run) and request</span><span class="ko">전송(드라이 런)과 요청</span></h3>
+<figure><img src="img/cli/send-dry-run.png" alt="solace-cli send --dry-run"><figcaption><span class="en">Template <code>{"Message": [...]}</code>; <code>${1}</code> = first argument, <code>$[1,2,3]</code> = random digit. Without <code>-y</code> each message asks: Enter send, k skip, a all, q quit.</span><span class="ko">템플릿 <code>{"Message": [...]}</code>. <code>${1}</code> = 첫 인자, <code>$[1,2,3]</code> = 무작위 숫자. <code>-y</code> 없으면 메시지마다 확인: Enter 전송, k 건너뜀, a 모두, q 종료.</span></figcaption></figure>
+<figure><img src="img/cli/request.png" alt="solace-cli request"></figure>
+
+<h3><span class="en">Browse and receive</span><span class="ko">브라우즈와 수신</span></h3>
+<figure><img src="img/cli/browse.png" alt="solace-cli browse"></figure>
+<figure><img src="img/cli/receive.png" alt="solace-cli receive"></figure>
+
+<h3><span class="en">Collect</span><span class="ko">수집</span></h3>
+<figure><img src="img/cli/collect.png" alt="solace-cli browse --collect"><figcaption><span class="en"><code>--collect NAME</code> (preset, repeatable) or <code>--collect-pattern REGEX</code> + <code>--collect-to PATH</code> [<code>--collect-table T</code>]; on <code>browse</code>, <code>consume</code>, <code>receive</code>.</span><span class="ko"><code>--collect NAME</code>(프리셋, 반복 가능) 또는 <code>--collect-pattern REGEX</code> + <code>--collect-to PATH</code> [<code>--collect-table T</code>]. <code>browse</code>, <code>consume</code>, <code>receive</code>에서 사용.</span></figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="files"><span class="en">Files &amp; locations</span><span class="ko">파일 위치</span></h2>
+<table class="en">
+  <tr><th>What</th><th>Windows</th><th>Linux</th><th>macOS</th></tr>
+  <tr><td>Settings file</td><td><code>%APPDATA%\solace-client</code></td><td><code>~/.config/solace-client</code></td><td><code>~/Library/Application Support/solace-client</code></td></tr>
+  <tr><td>Browse spool</td><td><code>%LOCALAPPDATA%\solace-client\spool</code></td><td><code>~/.local/share/solace-client/spool</code></td><td><code>~/Library/Application Support/solace-client/spool</code></td></tr>
+  <tr><td>Logs (<code>SOLACE_LOG=debug</code>)</td><td><code>%LOCALAPPDATA%\solace-client\logs</code></td><td><code>~/.local/share/solace-client/logs</code></td><td><code>~/Library/Application Support/solace-client/logs</code></td></tr>
+</table>
+<table class="ko">
+  <tr><th>항목</th><th>Windows</th><th>Linux</th><th>macOS</th></tr>
+  <tr><td>설정 파일</td><td><code>%APPDATA%\solace-client</code></td><td><code>~/.config/solace-client</code></td><td><code>~/Library/Application Support/solace-client</code></td></tr>
+  <tr><td>브라우즈 스풀</td><td><code>%LOCALAPPDATA%\solace-client\spool</code></td><td><code>~/.local/share/solace-client/spool</code></td><td><code>~/Library/Application Support/solace-client/spool</code></td></tr>
+  <tr><td>로그(<code>SOLACE_LOG=debug</code>)</td><td><code>%LOCALAPPDATA%\solace-client\logs</code></td><td><code>~/.local/share/solace-client/logs</code></td><td><code>~/Library/Application Support/solace-client/logs</code></td></tr>
+</table>
+<ul class="en">
+  <li>Spool: one folder per browse run, deleted when the run ends unless <b>Keep spool</b> (<code>spool/kept/</code>); leftovers of crashes are removed after 24 h.</li>
+  <li>Spool and collector files store message bodies unencrypted. Disable the spool (<code>SpoolEnabled: false</code>) for sensitive data.</li>
+  <li>App state (theme, language, fonts, view choices): saved per user by the app, not in <code>connectioninfo.json</code>.</li>
+</ul>
+<ul class="ko">
+  <li>스풀: 브라우즈 실행마다 폴더 1개, 실행이 끝나면 삭제(<b>스풀 보관</b> 시 <code>spool/kept/</code>). 비정상 종료로 남은 폴더는 24시간 뒤 정리.</li>
+  <li>스풀과 수집 파일은 본문을 암호화 없이 저장. 민감한 데이터는 스풀 끄기(<code>SpoolEnabled: false</code>).</li>
+  <li>앱 상태(테마, 언어, 글꼴, 보기 선택): 앱이 사용자별로 저장, <code>connectioninfo.json</code>에는 없음.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="license"><span class="en">License</span><span class="ko">라이선스</span></h2>
+<ul class="en">
+  <li>MIT License — see <a href="../../LICENSE">LICENSE</a>.</li>
+  <li>Original project: <a href="https://github.com/OnionStar0325/SolaceClient">OnionStar0325/SolaceClient</a> (MIT). App icon from it (<code>assets/LICENSE-icon.txt</code>).</li>
+  <li>Solace C API (<code>libsolclient</code>) is not included; it is distributed by Solace under its own license.</li>
+  <li>This Rust conversion is AI-generated. See <a href="#notice">Notice</a>.</li>
+</ul>
+<ul class="ko">
+  <li>MIT 라이선스 — <a href="../../LICENSE">LICENSE</a> 참고.</li>
+  <li>원본 프로젝트: <a href="https://github.com/OnionStar0325/SolaceClient">OnionStar0325/SolaceClient</a> (MIT). 앱 아이콘은 원본에서 가져옴(<code>assets/LICENSE-icon.txt</code>).</li>
+  <li>Solace C API(<code>libsolclient</code>)는 포함하지 않음. Solace가 자체 라이선스로 배포.</li>
+  <li>이 Rust 변환 버전은 AI로 생성됨. <a href="#notice">공지</a> 참고.</li>
+</ul>
+</main>
+</div>
+
+<script>
+  const TITLES = { en: "Solace Client Manual (EN)", ko: "Solace Client 사용 설명서 (KO)" };
+  function setLang(lang) {
+    if (!TITLES[lang]) lang = "en";
+    document.documentElement.lang = lang;
+    document.title = TITLES[lang];
+    document.getElementById("lang-en").setAttribute("aria-pressed", lang === "en");
+    document.getElementById("lang-ko").setAttribute("aria-pressed", lang === "ko");
+    try { localStorage.setItem("solace-manual-lang", lang); } catch (e) {}
+    const url = new URL(location.href);
+    url.searchParams.set("lang", lang);
+    try { history.replaceState(null, "", url); } catch (e) {}
+  }
+  (function () {
+    let lang = new URLSearchParams(location.search).get("lang");
+    if (!lang) { try { lang = localStorage.getItem("solace-manual-lang"); } catch (e) {} }
+    if (!lang) lang = (navigator.language || "en").toLowerCase().startsWith("ko") ? "ko" : "en";
+    setLang(lang);
+  })();
+</script>
+</body>
+</html>
