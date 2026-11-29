@@ -229,6 +229,10 @@ pub struct QueuesArgs {
     pub filter: Option<String>,
     #[arg(long)]
     pub json: bool,
+    /// Also count bound consumers / browsers of the listed queues (one SEMP
+    /// request per queue; narrow the list with --filter on busy brokers).
+    #[arg(long)]
+    pub consumers: bool,
 }
 
 #[derive(Debug, Args)]

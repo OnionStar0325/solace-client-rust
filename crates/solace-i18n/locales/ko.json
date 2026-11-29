@@ -231,7 +231,13 @@
   "queues": {
     "title": "큐 목록 — {title}",
     "filter_hint": "큐 이름 필터",
-    "count": "큐 {total}개 중 {shown}개 — 더블클릭하여 선택"
+    "count": "큐 {total}개 중 {shown}개 — 더블클릭하여 선택",
+    "consumers": "컨슈머 {n}",
+    "consumers_browsers": "컨슈머 {consumers} · 브라우저 {browsers}",
+    "consumers_unknown": "컨슈머 ?",
+    "count_consumers": "컨슈머 수 조회",
+    "count_consumers_hover": "목록에 보이는 큐 {n}개의 컨슈머 / 브라우저 수를 조회합니다 (큐마다 SEMP 요청 1건; 운영 브로커에서는 필터로 대상을 좁히세요)",
+    "counted_at": "· 컨슈머 수 {time} 기준 (큐 {n}개)"
   },
   "settings": {
     "title": "설정",

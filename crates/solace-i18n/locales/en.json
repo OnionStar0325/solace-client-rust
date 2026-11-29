@@ -231,7 +231,13 @@
   "queues": {
     "title": "Queues — {title}",
     "filter_hint": "Filter queue name",
-    "count": "{shown} of {total} queue(s) — double-click to select"
+    "count": "{shown} of {total} queue(s) — double-click to select",
+    "consumers": "consumers {n}",
+    "consumers_browsers": "consumers {consumers} · browsers {browsers}",
+    "consumers_unknown": "consumers ?",
+    "count_consumers": "Count consumers",
+    "count_consumers_hover": "Count bound consumers / browsers of the {n} listed queues (one SEMP request per queue; narrow the filter on busy brokers)",
+    "counted_at": "· consumers as of {time} ({n} queues)"
   },
   "settings": {
     "title": "Settings",

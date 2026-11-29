@@ -62,7 +62,11 @@ pub trait Connector: Send + Sync {
     /// Human-readable backend description (status bar).
     fn describe(&self) -> String;
     fn connect(&self, info: &ConnectionInfo, on_state: StateSink) -> Result<Arc<dyn Connection>>;
+    /// Queue names, access type and permission (no consumer counts).
     fn list_queues(&self, info: &ConnectionInfo) -> Result<Vec<QueueInfo>>;
+    /// Fill in consumer / browser counts of `queues` (one management
+    /// request per queue on a real broker: call on demand only).
+    fn count_consumers(&self, info: &ConnectionInfo, queues: &mut [QueueInfo]) -> Result<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

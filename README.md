@@ -16,7 +16,7 @@
 crates/
   solace-core     설정·템플릿·별칭·히스토리·JSON 포맷·필터 (순수 로직, OS/네트워크 무관)
   solclient       Solace C API(libsolclient) 최소 FFI. 런타임 동적 로딩 → 빌드에 SDK 불필요
-  solace-semp     SEMP v2 모니터 API (큐 목록, 페이지네이션 지원)
+  solace-semp     SEMP v2 모니터 API (큐 목록, 요청 시 큐별 컨슈머/브라우저 수, 페이지네이션 지원)
   solace-engine   세션 액터, 메시지 파이프라인, 백엔드(solclient / mock)
   solace-i18n     다국어 UI 문자열: locales/<언어>.json 카탈로그 + 언어 선택
 apps/
@@ -236,6 +236,11 @@ solace-cli send -a Local -f tpl.json A -q DEV/QUEUE --reply-queue REPLY/DEV/QUEU
 solace-cli receive -a Local -t 'orders/>' -t 'alerts/*/high' -n 100 --output jsonl
 solace-cli receive -a Local -q DEV/QUEUE --yes --idle-timeout 5
 solace-cli queues -a Local --filter dev --json
+solace-cli queues -a Local --filter dev --consumers   # + CONSUMERS / BROWSERS 열
+#   CONSUMERS = 바인딩된 컨슈머 플로우(활성 + 대기), BROWSERS = 브라우저 플로우, ? = 조회 실패
+#   SEMP v2 큐 객체에는 bind 수가 없어 큐마다 txFlows 를 1건씩 조회합니다(16개 병렬).
+#   운영 브로커에서는 --filter 로 대상을 좁혀서 사용하십시오. GUI 큐 선택 창은 “컨슈머 수 조회” 버튼을
+#   누를 때만, 필터에 보이는 큐만 조회합니다.
 solace-cli profiles
 ```
 

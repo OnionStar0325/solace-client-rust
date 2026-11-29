@@ -82,6 +82,12 @@ impl Connector for SolclientConnector {
         anyhow::ensure!(!info.semp_host_name.is_empty(), "SEMPHostName is not configured");
         SempClient::new(&info.semp_host_name, &info.user_name, &info.password).list_queues(&info.vpn_name)
     }
+
+    fn count_consumers(&self, info: &ConnectionInfo, queues: &mut [QueueInfo]) -> Result<()> {
+        anyhow::ensure!(!info.semp_host_name.is_empty(), "SEMPHostName is not configured");
+        SempClient::new(&info.semp_host_name, &info.user_name, &info.password).count_consumers(&info.vpn_name, queues);
+        Ok(())
+    }
 }
 
 struct SolclientConnection {

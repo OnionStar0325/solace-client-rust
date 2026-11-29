@@ -186,8 +186,24 @@ impl Connector for MockConnector {
             .lock()
             .unwrap()
             .keys()
-            .map(|q| QueueInfo { queue_name: q.clone(), access_type: "exclusive".into(), permission: "consume".into() })
+            .map(|q| QueueInfo {
+                queue_name: q.clone(),
+                access_type: "exclusive".into(),
+                permission: "consume".into(),
+                ..Default::default()
+            })
             .collect())
+    }
+
+    fn count_consumers(&self, _info: &ConnectionInfo, queues: &mut [QueueInfo]) -> Result<()> {
+        let known = self.broker.queues.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+        let subs = self.broker.subs.lock().unwrap();
+        for q in queues.iter_mut().filter(|q| known.contains(&q.queue_name)) {
+            let count = |kind| subs.iter().filter(|s| s.queue == q.queue_name && s.kind == kind).count() as u32;
+            q.consumers = Some(count(FlowKind::Consume));
+            q.browsers = Some(count(FlowKind::Browse));
+        }
+        Ok(())
     }
 }
 
@@ -418,5 +434,27 @@ mod tests {
     fn unknown_queue_fails() {
         let conn = MockConnector::isolated().connect(&info(), Arc::new(|_| {})).unwrap();
         assert!(conn.open_flow(FlowKind::Browse, "NOPE", Arc::new(|_| {}), Arc::new(|_| {})).is_err());
+    }
+
+    /// The queue list reports the open flows: consumers and browsers apart.
+    #[test]
+    fn queue_list_counts_bound_flows() {
+        let connector = MockConnector::isolated();
+        let conn = connector.connect(&info(), Arc::new(|_| {})).unwrap();
+        let counts = |connector: &MockConnector| {
+            let mut q = connector.list_queues(&info()).unwrap();
+            assert!(q.iter().all(|q| q.consumers.is_none()), "listing does not count");
+            connector.count_consumers(&info(), &mut q).unwrap();
+            let dev = q.iter().find(|q| q.queue_name == "DEV/QUEUE").unwrap();
+            (dev.consumers, dev.browsers)
+        };
+        assert_eq!(counts(&connector), (Some(0), Some(0)));
+        let c1 = conn.open_flow(FlowKind::Consume, "DEV/QUEUE", Arc::new(|_| {}), Arc::new(|_| {})).unwrap();
+        let c2 = conn.open_flow(FlowKind::Consume, "DEV/QUEUE", Arc::new(|_| {}), Arc::new(|_| {})).unwrap();
+        let b1 = conn.open_flow(FlowKind::Browse, "DEV/QUEUE", Arc::new(|_| {}), Arc::new(|_| {})).unwrap();
+        assert_eq!(counts(&connector), (Some(2), Some(1)));
+        drop((c1, b1));
+        assert_eq!(counts(&connector), (Some(1), Some(0)), "closed flows unbind");
+        drop(c2);
     }
 }
