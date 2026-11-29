@@ -73,8 +73,9 @@ impl SolaceApp {
         // --lang > saved choice > system language.
         let saved: Option<String> =
             cc.storage.and_then(|s| eframe::get_value::<String>(s, LANGUAGE_KEY)).filter(|c| !c.is_empty());
-        let language = options.lang.clone().or(saved);
-        apply_language(language.as_deref());
+        // `language` is the menu choice (saved); --lang only overrides this run.
+        let language = saved;
+        apply_language(options.lang.as_deref().or(language.as_deref()));
 
         let ctx = cc.egui_ctx.clone();
         let notify: Notify = Arc::new(move || ctx.request_repaint());
@@ -146,9 +147,13 @@ impl SolaceApp {
     /// Visual checks with SOLACE_GUI_SCREENSHOT (no clicking available):
     /// `SOLACE_GUI_DEBUG_OPEN=settings` opens Settings, `=confirm` also shows
     /// the reset confirmation for the open tabs as if their host changed,
-    /// `=font` opens View > Font….
+    /// `=font` opens View > Font…, `=stream` switches browse logs to the stream view.
     fn debug_open(&mut self, ctx: &egui::Context) {
         let Ok(what) = std::env::var("SOLACE_GUI_DEBUG_OPEN") else { return };
+        if what == "stream" {
+            ctx.data_mut(|d| d.insert_persisted(crate::message_log::stream_key(), true));
+            return;
+        }
         if what == "font" {
             self.font_dialog.open(&self.font_settings, ctx);
             return;

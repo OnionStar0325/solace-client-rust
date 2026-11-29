@@ -77,6 +77,15 @@ pub struct SpoolEntry {
     pub corr_len: u16,
     pub flags: u8,
     pub kind: u8,
+    /// Lines of the body, saturating at `u16::MAX` (stream view sizing;
+    /// fits the padding, so an entry stays 40 bytes). Memory only.
+    pub lines: u16,
+}
+
+/// Number of lines of `text` (1 for an empty text), saturating.
+pub fn line_count(text: &str) -> u16 {
+    let n = text.bytes().filter(|&b| b == b'\n').count() + 1;
+    u16::try_from(n).unwrap_or(u16::MAX)
 }
 
 impl SpoolEntry {
@@ -271,6 +280,7 @@ impl SpoolWriter {
             corr_len: corr.len() as u16,
             flags,
             kind: rec.kind.code(),
+            lines: line_count(&rec.content),
         };
         let mut header = [0u8; HEADER_LEN];
         header[0..4].copy_from_slice(&MAGIC);
@@ -503,6 +513,11 @@ mod tests {
         assert_eq!(back.correlation_id.as_deref(), Some("c-1"));
         assert!(back.formatted && a.entry.formatted());
         assert!(!rd.read(&b.entry).unwrap().formatted);
+        assert_eq!(std::mem::size_of::<SpoolEntry>(), 40, "index entry size");
+        assert_eq!(a.entry.lines, 1);
+        let multi = w.append(&Record::new(RecordKind::Browsed, "Q".into(), "{\n  \"a\": 1\n}".into())).unwrap();
+        assert_eq!(multi.entry.lines, 3);
+        assert_eq!(line_count(&"\n".repeat(70_000)), u16::MAX);
         let (dest, head) = rd.read_head(&b.entry, 5).unwrap();
         assert_eq!((dest.as_str(), head.as_str()), ("Q/1", "{\"i\":"));
         let dir = files.dir().to_path_buf();

@@ -157,7 +157,11 @@
     "evicted": "({n}건 제거됨)",
     "spool_read_failed": "스풀 읽기 실패: {error}",
     "spool_unavailable": "스풀을 사용할 수 없습니다",
-    "spool_search_failed": "스풀 검색 실패: {error}"
+    "spool_search_failed": "스풀 검색 실패: {error}",
+    "view_list": "목록",
+    "view_stream": "스트림",
+    "more_lines": "▼ {n}줄 더 보기",
+    "collapse": "▲ 접기"
   },
   "collect": {
     "title": "수집 — {title}",

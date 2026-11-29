@@ -15,6 +15,9 @@ use solace_engine::{Record, RecordKind, SpoolRow, PREVIEW_CHARS};
 
 const PREVIEW_READ: usize = 1024;
 const PREVIEW_CACHE: usize = 8_192;
+/// Bytes read from the spool for a stream view snippet.
+const SNIPPET_READ: usize = 32 * 1024;
+const SNIPPET_CACHE: usize = 2_048;
 
 enum Item {
     Mem(Arc<Record>),
@@ -58,6 +61,7 @@ struct SpoolSide {
     hot_max_records: usize,
     hot_max_bytes: usize,
     previews: HashMap<u64, (String, String)>,
+    snippets: HashMap<u64, Arc<str>>,
 }
 
 pub struct LogStore {
@@ -83,6 +87,7 @@ impl LogStore {
             hot_max_records: hot_max_records.max(1),
             hot_max_bytes: hot_max_bytes.max(1),
             previews: HashMap::new(),
+            snippets: HashMap::new(),
         });
         s
     }
@@ -160,6 +165,7 @@ impl LogStore {
             }
             if let Some(sp) = self.spool.as_mut() {
                 sp.previews.remove(&self.first_seq);
+                sp.snippets.remove(&self.first_seq);
             }
             self.first_seq += 1;
         }
@@ -194,6 +200,7 @@ impl LogStore {
             sp.hot.clear();
             sp.hot_bytes = 0;
             sp.previews.clear();
+            sp.snippets.clear();
         }
         self.dropped = 0;
     }
@@ -238,6 +245,64 @@ impl LogStore {
                     destination: dest.clone(),
                     preview: preview.clone(),
                 })
+            }
+        }
+    }
+
+    /// Body lines of a record (stream view sizing), without reading the spool.
+    pub fn line_count(&self, seq: u64) -> u32 {
+        match self.item(seq) {
+            Some(Item::Mem(r)) => u32::from(solace_engine::spool::line_count(&r.content)),
+            Some(Item::Spooled { entry, .. }) => u32::from(entry.lines),
+            None => 1,
+        }
+    }
+
+    /// Body size in bytes as stored.
+    pub fn body_size(&self, seq: u64) -> usize {
+        match self.item(seq) {
+            Some(Item::Mem(r)) => r.content.len(),
+            Some(Item::Spooled { entry, .. }) => entry.body_len as usize,
+            None => 0,
+        }
+    }
+
+    /// First `max_lines` lines of the body, each cut at `max_chars`
+    /// characters (stream view). Cold records read only a bounded head.
+    pub fn snippet(&mut self, seq: u64, max_lines: usize, max_chars: usize) -> Option<Arc<str>> {
+        let text: Arc<str> = match self.item(seq)? {
+            Item::Mem(r) | Item::Spooled { hot: Some(r), .. } => {
+                super::stream::clip_lines(&r.content, max_lines, max_chars).into()
+            }
+            Item::Spooled { entry, hot: None } => {
+                let entry = *entry;
+                let sp = self.spool.as_mut()?;
+                if let Some(s) = sp.snippets.get(&seq) {
+                    return Some(s.clone());
+                }
+                if sp.snippets.len() >= SNIPPET_CACHE {
+                    sp.snippets.clear();
+                }
+                let head = match sp.reader.read_head(&entry, SNIPPET_READ) {
+                    Ok((_, head)) => super::stream::clip_lines(&head, max_lines, max_chars),
+                    Err(e) => format!("<spool read error: {e}>"),
+                };
+                let s: Arc<str> = head.into();
+                sp.snippets.insert(seq, s.clone());
+                return Some(s);
+            }
+        };
+        Some(text)
+    }
+
+    /// Full body text (copy / expand in the stream view).
+    pub fn full_text(&mut self, seq: u64) -> Option<String> {
+        match self.item(seq)? {
+            Item::Mem(r) | Item::Spooled { hot: Some(r), .. } => Some(r.content.clone()),
+            Item::Spooled { entry, hot: None } => {
+                let entry = *entry;
+                let sp = self.spool.as_mut()?;
+                Some(sp.reader.read(&entry).map(|r| r.content).unwrap_or_else(|e| format!("<spool read error: {e}>")))
             }
         }
     }

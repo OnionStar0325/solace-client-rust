@@ -51,7 +51,11 @@ impl BrowseView {
             hot_max_bytes: (config.hot_max_mb as usize).saturating_mul(1024 * 1024),
             collectors: Vec::new(),
             collect_dialog: CollectDialog::new(id.with("collect")),
-            log: MessageLog::new(id.with("log"), LogStore::memory(config.max_records)),
+            log: {
+                let mut log = MessageLog::new(id.with("log"), LogStore::memory(config.max_records));
+                log.enable_stream();
+                log
+            },
         }
     }
 

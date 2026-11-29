@@ -77,7 +77,12 @@ fn main() -> eframe::Result {
         Ok(icon) => viewport = viewport.with_icon(std::sync::Arc::new(icon)),
         Err(e) => tracing::warn!(error = %e, "cannot decode the application icon"),
     }
-    let native = eframe::NativeOptions { viewport, ..Default::default() };
+    let mut native = eframe::NativeOptions { viewport, ..Default::default() };
+    // Screenshot runs (SOLACE_GUI_SCREENSHOT) must not touch the user's saved
+    // app state (theme, language, fonts, view choices).
+    if std::env::var_os("SOLACE_GUI_SCREENSHOT").is_some() {
+        native.persistence_path = Some(std::env::temp_dir().join(format!("solace-client-capture-{}", std::process::id())));
+    }
     eframe::run_native(
         "Solace Client",
         native,

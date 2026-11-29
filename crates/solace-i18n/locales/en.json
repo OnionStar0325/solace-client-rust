@@ -157,7 +157,11 @@
     "evicted": "({n} evicted)",
     "spool_read_failed": "spool read failed: {error}",
     "spool_unavailable": "spool not available",
-    "spool_search_failed": "spool search failed: {error}"
+    "spool_search_failed": "spool search failed: {error}",
+    "view_list": "List",
+    "view_stream": "Stream",
+    "more_lines": "▼ {n} more lines",
+    "collapse": "▲ Collapse"
   },
   "collect": {
     "title": "Collect — {title}",

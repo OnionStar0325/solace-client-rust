@@ -9,11 +9,13 @@
 //!   sequential scan), debounced while typing; new records are matched
 //!   incrementally;
 //! * the detail pane loads and formats on a worker thread and draws at most
-//!   [`detail::DISPLAY_LIMIT`] bytes until "Show all" is pressed.
+//!   [`detail::DISPLAY_LIMIT`] bytes until "Show all" is pressed;
+//! * optional stream view (browse): bodies inline, see [`stream`].
 
 mod detail;
 mod search;
 mod store;
+mod stream;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -67,6 +69,20 @@ pub struct MessageLog {
     follow_now: bool,
     /// Row count / newest seq the list was last scrolled for.
     followed: (usize, u64),
+    /// The List / Stream switch is offered (browse).
+    stream_enabled: bool,
+    /// Stream view shown instead of list + detail pane.
+    stream_view: bool,
+    stream_loaded: bool,
+    layout: stream::Layout,
+    /// Bumped when the records / the match set are replaced (stream layout).
+    store_epoch: u64,
+    match_epoch: u64,
+}
+
+/// Shared List / Stream choice (persisted with the egui memory).
+pub fn stream_key() -> egui::Id {
+    egui::Id::new("message-log-stream-view")
 }
 
 impl MessageLog {
@@ -92,7 +108,18 @@ impl MessageLog {
             last_scroll: None,
             follow_now: true,
             followed: (0, 0),
+            stream_enabled: false,
+            stream_view: false,
+            stream_loaded: false,
+            layout: stream::Layout::default(),
+            store_epoch: 0,
+            match_epoch: 0,
         }
+    }
+
+    /// Offer the List / Stream switch (browse logs).
+    pub fn enable_stream(&mut self) {
+        self.stream_enabled = true;
     }
 
     pub fn store(&self) -> &LogStore {
@@ -109,6 +136,8 @@ impl MessageLog {
     }
 
     fn reset_view(&mut self) {
+        self.store_epoch += 1;
+        self.match_epoch += 1;
         self.matches.clear();
         self.live.clear();
         self.match_cursor = None;
@@ -210,6 +239,7 @@ impl MessageLog {
     }
 
     fn reset_matches(&mut self) {
+        self.match_epoch += 1;
         self.matches.clear();
         self.live.clear();
         self.match_cursor = None;
@@ -282,7 +312,17 @@ impl MessageLog {
     /// Draw search bar, list and detail pane into `ui`.
     pub fn ui(&mut self, ui: &mut Ui, allow_use: bool) -> LogAction {
         self.poll_search(ui.ctx());
+        if self.stream_enabled && !self.stream_loaded {
+            self.stream_view = ui.data_mut(|d| d.get_persisted::<bool>(stream_key())).unwrap_or(false);
+            self.stream_loaded = true;
+        }
         self.search_bar(ui);
+        if self.stream_enabled && self.stream_view {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::palette(ui).bg))
+                .show_inside(ui, |ui| self.stream(ui));
+            return LogAction::None;
+        }
         let mut action = LogAction::None;
         egui::TopBottomPanel::bottom(self.id.with("detail"))
             .resizable(true)
@@ -346,6 +386,17 @@ impl MessageLog {
             }
             ui.checkbox(&mut self.only_matches, tr!("log.matches_only"));
             ui.separator();
+            if self.stream_enabled {
+                let mut stream = self.stream_view;
+                if widgets::segmented(ui, &mut stream, &[(false, tr!("log.view_list")), (true, tr!("log.view_stream"))]) {
+                    self.stream_view = stream;
+                    ui.data_mut(|d| d.insert_persisted(stream_key(), stream));
+                    // Keep the selected message in view across the switch.
+                    self.scroll_to = self.selected;
+                    self.follow_now = self.selected.is_none();
+                }
+                ui.separator();
+            }
             let mut auto = self.auto_scroll;
             if ui.checkbox(&mut auto, tr!("log.auto_scroll")).on_hover_text(tr!("log.auto_scroll_hover")).changed() {
                 self.set_auto_scroll(auto);
