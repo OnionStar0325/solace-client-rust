@@ -147,9 +147,14 @@ impl SolaceApp {
     /// Visual checks with SOLACE_GUI_SCREENSHOT (no clicking available):
     /// `SOLACE_GUI_DEBUG_OPEN=settings` opens Settings, `=confirm` also shows
     /// the reset confirmation for the open tabs as if their host changed,
-    /// `=font` opens View > Font…, `=stream` switches browse logs to the stream view.
+    /// `=font` opens View > Font…, `=stream` switches browse logs to the stream view,
+    /// `=new` opens the New session dialog.
     fn debug_open(&mut self, ctx: &egui::Context) {
         let Ok(what) = std::env::var("SOLACE_GUI_DEBUG_OPEN") else { return };
+        if what == "new" {
+            self.new_tab.open(&self.config);
+            return;
+        }
         if what == "stream" {
             ctx.data_mut(|d| d.insert_persisted(crate::message_log::stream_key(), true));
             return;

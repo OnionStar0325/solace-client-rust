@@ -230,7 +230,10 @@
     "start_in": "Start in",
     "connect": "Connect",
     "save_profile": "Save profile",
-    "save_profile_hover": "Write this profile to connectioninfo.json"
+    "save_profile_hover": "Write this profile to connectioninfo.json",
+    "search_hint": "Search alias, host, VPN, queue",
+    "search_hover": "Up/Down move · Enter loads the profile · Enter again connects · double-click connects",
+    "no_match": "No matching profile"
   },
   "queues": {
     "title": "Queues — {title}",

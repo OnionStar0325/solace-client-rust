@@ -230,7 +230,10 @@
     "start_in": "시작 모드",
     "connect": "연결",
     "save_profile": "프로필 저장",
-    "save_profile_hover": "이 프로필을 connectioninfo.json에 기록합니다"
+    "save_profile_hover": "이 프로필을 connectioninfo.json에 기록합니다",
+    "search_hint": "별칭·호스트·VPN·큐 검색",
+    "search_hover": "↑/↓ 이동 · Enter 프로필 불러오기 · 한 번 더 Enter 연결 · 더블클릭 연결",
+    "no_match": "일치하는 프로필이 없습니다"
   },
   "queues": {
     "title": "큐 목록 — {title}",
