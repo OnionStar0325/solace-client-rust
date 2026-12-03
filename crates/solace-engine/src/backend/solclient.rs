@@ -48,11 +48,18 @@ impl Connector for SolclientConnector {
         let lib = self.lib()?;
         // One context (= one I/O thread) per connection isolates tabs from each other.
         let ctx = Context::new(&lib)?;
+        let r = info.reconnect_settings();
         let opts = SessionOptions {
-            host: info.host_name.clone(),
+            // Host list: the API tries the hosts in order (connect and reconnect).
+            host: info.session_host(),
             vpn: info.vpn_name.clone(),
             user: info.user_name.clone(),
             password: info.password.clone(),
+            connect_timeout_ms: r.connect_timeout_ms,
+            connect_retries: r.connect_retries,
+            connect_retries_per_host: r.connect_retries_per_host,
+            reconnect_retries: r.reconnect_retries,
+            reconnect_retry_wait_ms: r.reconnect_retry_wait_ms,
             ..SessionOptions::default()
         };
         let state = on_state.clone();
@@ -229,7 +236,9 @@ impl Connection for SolclientConnection {
             move |view| sink(inbound(view)),
             move |ev| match ev {
                 FlowEvent::Down(why) | FlowEvent::BindFailed(why) => notices(Err(why)),
-                FlowEvent::SessionDown => notices(Err("session down".into())),
+                // Not fatal: the API rebinds the flow when the session reconnects
+                // (a session that gives up is reported as Disconnected).
+                FlowEvent::SessionDown => notices(Ok("session down; the flow rebinds on reconnect".into())),
                 other => notices(Ok(format!("{other:?}"))),
             },
         )?;

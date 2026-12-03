@@ -111,6 +111,17 @@ sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian
 ```
 
 - 원본의 단일 접속 형식(`{ "HostName": ... }`)도 읽습니다.
+- **다중 호스트**: `HostName` 에 쉼표로 여러 호스트를 적으면(최대 16개, 예: `"tcp://a:55555, tcp://b:55555"`)
+  접속·재접속 때 순서대로 시도합니다(Solace API 의 호스트 목록 장애 조치). CLI `--host` 도 같은 형식입니다.
+- `SEMPHostName` 도 쉼표로 여러 개 지정할 수 있습니다(예: HA 쌍의 관리 URL). 연결 실패·HTTP 5xx 면 다음 호스트를 시도하고,
+  응답한 호스트를 이후 요청의 시작점으로 씁니다. HTTP 4xx(인증 실패 등)는 다른 호스트를 시도하지 않고 그대로 오류로 보여 줍니다.
+- **재접속 설정** `Reconnect` (전역, 프로필별 `Reconnect` 로 덮어쓰기 가능. 기본값):
+  `ConnectTimeoutMs` 10000, `ConnectRetries` 0, `ConnectRetriesPerHost` 0, `ReconnectRetries` 3, `ReconnectRetryWaitMs` 3000.
+  재시도 값 -1 = 무제한, 0 = 안 함. 재접속되면 토픽 구독과 큐 플로우(수신·브라우즈)가 자동으로 복구됩니다.
+  GUI: 파일 > 설정 > 일반(전역), 연결(프로필 전용 설정 체크).
+  ```json
+  "Reconnect": { "ConnectRetries": 1, "ReconnectRetries": -1, "ReconnectRetryWaitMs": 3000 }
+  ```
 - `MaxRecords` 이하 키는 새로 추가된 선택 항목입니다.
 - `Spool*`, `HotMaxMB`: Browse 스풀 설정(아래 "Browse 스풀" 참고). `SpoolDir` 로 위치를 바꿀 수 있습니다.
 - 메시지 변수: `${1}`, `${2}`… (CLI 인자), `${TimeKey}` (`yyyyMMddHHmmssfffffff`), `$[1,2,3]` (무작위 선택).

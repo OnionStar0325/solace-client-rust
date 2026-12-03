@@ -176,7 +176,7 @@ impl NewTabDialog {
                         ui.end_row();
                     };
                     row(ui, tr!("field.alias"), &mut self.draft.alias, tr!("hint.alias"));
-                    row(ui, tr!("field.host"), &mut self.draft.host_name, "tcp://host:55555");
+                    row(ui, tr!("field.host"), &mut self.draft.host_name, tr!("hint.hosts"));
                     row(ui, tr!("field.vpn"), &mut self.draft.vpn_name, "default");
                     row(ui, tr!("field.user"), &mut self.draft.user_name, "");
                     widgets::caption(ui, tr!("field.password"));
@@ -187,7 +187,7 @@ impl NewTabDialog {
                     ui.end_row();
                     row(ui, tr!("field.queue"), &mut self.draft.queue_name, tr!("hint.queue"));
                     row(ui, tr!("field.reply_queue"), &mut self.draft.reply_queue_name, tr!("hint.reply_queue"));
-                    row(ui, tr!("field.semp_host"), &mut self.draft.semp_host_name, "http://host:8080");
+                    row(ui, tr!("field.semp_host"), &mut self.draft.semp_host_name, tr!("hint.semp_hosts"));
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {

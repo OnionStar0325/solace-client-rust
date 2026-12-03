@@ -1,8 +1,10 @@
 //! SEMP v2 monitor API client.
 //!
 //! Improvement over the .NET client: follows `meta.paging.nextPageUri`, so
-//! VPNs with more than 1000 queues are listed completely.
+//! VPNs with more than 1000 queues are listed completely. `SEMPHostName`
+//! may list several hosts (HA pair): requests fail over to the next one.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -83,24 +85,81 @@ struct Paging {
 
 pub struct SempClient {
     agent: ureq::Agent,
-    base: String,
+    /// `<host>/SEMP/v2` of every configured host, in order.
+    bases: Vec<String>,
+    /// Host that answered last; requests start there.
+    preferred: AtomicUsize,
     auth: String,
 }
 
+/// Outcome of one request to one host.
+enum Failure {
+    /// Host unreachable or failing (transport error, HTTP 5xx, not SEMP):
+    /// the next host may answer.
+    TryNext(anyhow::Error),
+    /// The broker answered and refused (HTTP 4xx): other hosts of the same
+    /// broker would answer the same.
+    Final(anyhow::Error),
+}
+
 impl SempClient {
-    /// `host` is the `SEMPHostName` value, e.g. `http://localhost:8080`.
-    pub fn new(host: &str, user: &str, password: &str) -> Self {
+    /// `hosts` is the `SEMPHostName` value: one URL or a list separated by
+    /// commas (e.g. the management URLs of an HA pair), tried in order.
+    pub fn new(hosts: &str, user: &str, password: &str) -> Self {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(5))
             .timeout(Duration::from_secs(30))
             .build();
-        let base = format!("{}/SEMP/v2", host.trim_end_matches('/'));
+        let bases = hosts
+            .split([',', ';', ' ', '\t', '\r', '\n'])
+            .filter(|h| !h.is_empty())
+            .map(|h| format!("{}/SEMP/v2", h.trim_end_matches('/')))
+            .collect();
         let auth = format!("Basic {}", base64(format!("{user}:{password}").as_bytes()));
-        Self { agent, base, auth }
+        Self { agent, bases, preferred: AtomicUsize::new(0), auth }
     }
 
-    fn get<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T> {
-        self.agent
+    /// Host URL (`.../SEMP/v2`) that answered last.
+    pub fn current_host(&self) -> Option<&str> {
+        self.bases.get(self.preferred.load(Ordering::Relaxed)).map(String::as_str)
+    }
+
+    /// GET `path` (below `/SEMP/v2`) from the first host that answers,
+    /// starting with the one that answered last.
+    fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+        anyhow::ensure!(!self.bases.is_empty(), "SEMPHostName is not configured");
+        let start = self.preferred.load(Ordering::Relaxed);
+        let mut errors = Vec::new();
+        for k in 0..self.bases.len() {
+            let i = (start + k) % self.bases.len();
+            match self.request(&format!("{}{path}", self.bases[i])) {
+                Ok(v) => {
+                    if i != start && self.preferred.compare_exchange(start, i, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                        tracing::info!(host = %self.bases[i], "SEMP host switched");
+                    }
+                    return Ok(v);
+                }
+                Err(Failure::Final(e)) => return Err(e),
+                Err(Failure::TryNext(e)) => {
+                    tracing::debug!(host = %self.bases[i], error = %e, "SEMP host failed");
+                    errors.push(e.to_string());
+                }
+            }
+        }
+        if errors.len() == 1 {
+            anyhow::bail!("{}", errors[0]);
+        }
+        anyhow::bail!("no SEMP host answered: {}", errors.join(" | "))
+    }
+
+    /// GET an absolute URL (paging links point at the host that answered).
+    fn get_url<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T> {
+        self.request(url).map_err(|(Failure::TryNext(e) | Failure::Final(e))| e)
+    }
+
+    fn request<T: serde::de::DeserializeOwned>(&self, url: &str) -> std::result::Result<T, Failure> {
+        let resp = self
+            .agent
             .get(url)
             .set("Authorization", &self.auth)
             .set("Accept", "application/json")
@@ -108,12 +167,16 @@ impl SempClient {
             .map_err(|e| match e {
                 ureq::Error::Status(code, resp) => {
                     let body = resp.into_string().unwrap_or_default();
-                    anyhow::anyhow!("SEMP HTTP {code}: {}", body.chars().take(300).collect::<String>())
+                    let e = anyhow::anyhow!("SEMP HTTP {code}: {}", body.chars().take(300).collect::<String>());
+                    if code >= 500 {
+                        Failure::TryNext(e)
+                    } else {
+                        Failure::Final(e)
+                    }
                 }
-                other => anyhow::anyhow!("SEMP request failed: {other}"),
-            })?
-            .into_json()
-            .context("invalid SEMP response")
+                other => Failure::TryNext(anyhow::anyhow!("SEMP request failed: {other}")),
+            })?;
+        resp.into_json().context("invalid SEMP response").map_err(Failure::TryNext)
     }
 
     /// Fill in the bound consumer / browser flow counts of `queues`.
@@ -123,10 +186,17 @@ impl SempClient {
     /// only when the user asks, for the queues they look at. A failed
     /// count leaves `None` instead of failing the rest.
     pub fn count_consumers(&self, vpn: &str, queues: &mut [QueueInfo]) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Mutex;
-        let next = AtomicUsize::new(0);
         let counts: Vec<Mutex<Option<(u32, u32)>>> = queues.iter().map(|_| Mutex::new(None)).collect();
+        // First queue alone: finds the answering host once, so the parallel
+        // workers do not each wait on a host that is down.
+        let next = AtomicUsize::new(1);
+        if let Some(q) = queues.first() {
+            match self.flow_counts(vpn, &q.queue_name) {
+                Ok(c) => *counts[0].lock().unwrap() = Some(c),
+                Err(e) => tracing::warn!(queue = %q.queue_name, error = %e, "cannot count queue flows"),
+            }
+        }
         std::thread::scope(|s| {
             for _ in 0..FLOW_WORKERS.min(queues.len()) {
                 s.spawn(|| loop {
@@ -149,27 +219,25 @@ impl SempClient {
 
     /// (consumers, browsers) bound to one queue.
     pub fn flow_counts(&self, vpn: &str, queue: &str) -> Result<(u32, u32)> {
-        let url = format!(
-            "{}/monitor/msgVpns/{}/queues/{}/txFlows?count={PAGE_SIZE}&select=activityState",
-            self.base,
+        let path = format!(
+            "/monitor/msgVpns/{}/queues/{}/txFlows?count={PAGE_SIZE}&select=activityState",
             encode_segment(vpn),
             encode_segment(queue)
         );
-        Ok(self.get::<FlowPage>(&url)?.counts())
+        Ok(self.get::<FlowPage>(&path)?.counts())
     }
 
     pub fn list_queues(&self, vpn: &str) -> Result<Vec<QueueInfo>> {
-        let mut url = format!(
-            "{}/monitor/msgVpns/{}/queues?count={PAGE_SIZE}&select=queueName,accessType,permission",
-            self.base,
+        let path = format!(
+            "/monitor/msgVpns/{}/queues?count={PAGE_SIZE}&select=queueName,accessType,permission",
             encode_segment(vpn)
         );
+        let mut page: Page = self.get(&path)?;
         let mut queues = Vec::new();
         for _ in 0..MAX_PAGES {
-            let page: Page = self.get(&url)?;
-            queues.extend(page.data);
-            match page.meta.paging.and_then(|p| p.next_page_uri) {
-                Some(next) if !next.is_empty() => url = next,
+            queues.extend(std::mem::take(&mut page.data));
+            match page.meta.paging.take().and_then(|p| p.next_page_uri) {
+                Some(next) if !next.is_empty() => page = self.get_url(&next)?,
                 _ => break,
             }
         }
@@ -207,6 +275,59 @@ fn base64(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Minimal HTTP server answering every request with `status` + `body`.
+    fn serve(status: &'static str, body: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut s = stream;
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        port
+    }
+
+    fn dead_port() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    }
+
+    const PAGE: &str = r#"{"data":[{"queueName":"Q1","accessType":"exclusive","permission":"consume"}],"meta":{"responseCode":200}}"#;
+
+    /// Down host and HTTP 5xx fail over; the answering host is kept.
+    #[test]
+    fn fails_over_to_the_next_host() {
+        let (dead, busy, live) = (dead_port(), serve("503 Service Unavailable", "{}"), serve("200 OK", PAGE));
+        let hosts = format!("http://127.0.0.1:{dead}, http://127.0.0.1:{busy}/, http://127.0.0.1:{live}");
+        let c = SempClient::new(&hosts, "u", "p");
+        let q = c.list_queues("default").unwrap();
+        assert_eq!(q[0].queue_name, "Q1");
+        assert_eq!(c.current_host(), Some(format!("http://127.0.0.1:{live}/SEMP/v2").as_str()));
+        // Next request starts at the live host.
+        assert!(c.list_queues("default").is_ok());
+    }
+
+    /// HTTP 4xx is the broker's answer: no failover, the error is returned.
+    #[test]
+    fn client_errors_do_not_fail_over() {
+        let (denied, live) = (serve("401 Unauthorized", r#"{"meta":{"error":{"description":"denied"}}}"#), serve("200 OK", PAGE));
+        let c = SempClient::new(&format!("http://127.0.0.1:{denied},http://127.0.0.1:{live}"), "u", "p");
+        let e = c.list_queues("default").unwrap_err().to_string();
+        assert!(e.contains("401"), "{e}");
+        let all_down = SempClient::new(&format!("http://127.0.0.1:{}, http://127.0.0.1:{}", dead_port(), dead_port()), "u", "p");
+        let e = all_down.list_queues("default").unwrap_err().to_string();
+        assert!(e.contains("no SEMP host answered"), "{e}");
+        assert!(SempClient::new("", "u", "p").list_queues("v").is_err());
+    }
 
     #[test]
     fn encodes_vpn_segment() {

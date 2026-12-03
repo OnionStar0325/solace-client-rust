@@ -210,7 +210,13 @@
     "spool_dir": "Spool dir",
     "spool_max": "Spool max (MB)",
     "spool_segment": "Spool segment (MB)",
-    "hot_window": "Hot window (MB)"
+    "hot_window": "Hot window (MB)",
+    "reconnect": "Reconnect",
+    "connect_timeout": "Connect timeout (ms)",
+    "connect_retries": "Connect retries",
+    "connect_retries_per_host": "Retries per host",
+    "reconnect_retries": "Reconnect retries",
+    "reconnect_wait": "Retry wait (ms)"
   },
   "hint": {
     "alias": "tab title / CLI -a value",
@@ -225,7 +231,9 @@
     "patterns": "regex per line; any match stores the message",
     "output": ".jsonl or .db / .sqlite (appended)",
     "format": "empty = by extension; jsonl | sqlite",
-    "table": "SQLite table, default messages"
+    "table": "SQLite table, default messages",
+    "hosts": "tcp://host:55555  or  tcp://a:55555, tcp://b:55555",
+    "semp_hosts": "http://host:8080  or  http://a:8080, http://b:8080"
   },
   "new_tab": {
     "title": "New session",
@@ -276,7 +284,10 @@
     "global_exclude": "global exclude patterns: {error}",
     "name_empty": "{label}: name is empty",
     "name_duplicate": "{label}: name is used more than once",
-    "output_empty": "{label}: output is empty"
+    "output_empty": "{label}: output is empty",
+    "reconnect_override": "own settings (otherwise General)",
+    "reconnect_note": "Host lists are tried in order. Retries: -1 = forever, 0 = none.",
+    "hosts_too_many": "{label}: more than {max} hosts"
   },
   "engine": {
     "collector_failed": "Collector `{name}`: {error}",
@@ -304,5 +315,18 @@
     "preview": "Preview",
     "reset": "Reset to default",
     "load_failed": "Cannot use font {name}, using the default: {error}"
+  },
+  "tabs": {
+    "hover": "Double-click to rename · right-click for more",
+    "rename": "Rename…",
+    "close_others": "Close other tabs",
+    "close_all": "Close all tabs"
+  },
+  "close": {
+    "title": "Close running tabs",
+    "intro": "These tabs are still receiving or browsing:",
+    "receiving": "receiving {source}",
+    "browsing": "browsing {source}",
+    "note": "Closing stops them and discards their logs (spools are deleted unless kept)."
   }
 }

@@ -72,6 +72,9 @@ pub enum ViewAction {
 }
 
 pub struct SessionTab {
+    id: u64,
+    /// Name given by the user (tab rename); `None` = profile name.
+    custom_title: Option<String>,
     info: ConnectionInfo,
     connector: Arc<dyn Connector>,
     notify: Notify,
@@ -104,6 +107,8 @@ impl SessionTab {
             exchange: ExchangeView::new(base.with("exchange"), &info, config.max_records),
             browse: BrowseView::new(base.with("browse"), &info, config),
             queues: QueueListDialog::new(base.with("queues")),
+            id,
+            custom_title: None,
             info,
             connector,
             notify,
@@ -117,8 +122,41 @@ impl SessionTab {
         }
     }
 
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Tab name: the user's name for it, else the profile name.
     pub fn title(&self) -> &str {
+        self.custom_title.as_deref().unwrap_or_else(|| self.info.display_name())
+    }
+
+    /// Profile name (shown when the custom name is cleared).
+    pub fn default_title(&self) -> &str {
         self.info.display_name()
+    }
+
+    pub fn custom_title(&self) -> Option<&str> {
+        self.custom_title.as_deref()
+    }
+
+    /// Rename the tab; empty or the profile name restores the default.
+    pub fn set_title(&mut self, title: Option<String>) {
+        self.custom_title = title
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty() && t != self.info.display_name());
+    }
+
+    /// Running receive / browse flows, as text for the close confirmation.
+    pub fn activity(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(source) = self.exchange.receiving() {
+            out.push(tr!("close.receiving", source = source));
+        }
+        if let Some(source) = self.browse.browsing() {
+            out.push(tr!("close.browsing", source = source));
+        }
+        out
     }
 
     /// Profile alias this tab was opened with.
@@ -217,7 +255,8 @@ impl SessionTab {
             self.queues.open(QueueTarget::BrowseQueue, self.connector.clone(), self.info.clone(), self.notify.clone());
             self.queues.count_when_loaded();
         }
-        if let Some((target, queue)) = self.queues.show(ctx, self.info.display_name()) {
+        let title = self.title().to_string();
+        if let Some((target, queue)) = self.queues.show(ctx, &title) {
             match target {
                 QueueTarget::SendDestination => self.exchange.set_destination_queue(queue),
                 QueueTarget::ConsumeQueue => self.exchange.set_consume_queue(queue),
@@ -225,7 +264,7 @@ impl SessionTab {
             }
         }
         let active = self.browse.collecting();
-        match self.browse.collect_dialog.show(ctx, self.info.display_name(), &config.collectors, active) {
+        match self.browse.collect_dialog.show(ctx, &title, &config.collectors, active) {
             CollectAction::Apply(cfg) => self.handle.set_collectors(vec![cfg]),
             CollectAction::Disable => self.handle.set_collectors(Vec::new()),
             CollectAction::SavePreset(cfg) => return Some(cfg),

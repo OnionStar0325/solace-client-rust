@@ -41,6 +41,8 @@ pub struct ExchangeView {
     consume_queue: String,
     recv_topics: String,
     consume_state: FlowState,
+    /// Source of the running receive flow (queue or `topic:...`).
+    active_source: String,
     pub log: MessageLog,
     /// Screenshot helper: body to publish once connected.
     debug_send: Option<String>,
@@ -68,6 +70,7 @@ impl ExchangeView {
             consume_queue: info.reply_queue_name.clone(),
             recv_topics: String::new(),
             consume_state: FlowState::Idle,
+            active_source: String::new(),
             log: MessageLog::new(id.with("log"), LogStore::memory(capacity)),
             debug_send: None,
             confirm_consume: None,
@@ -92,6 +95,13 @@ impl ExchangeView {
             self.log.push(std::sync::Arc::new(solace_engine::Record::error(tr!("exchange.receive_failed", queue = queue, why = why))));
         }
         self.consume_state = state;
+        self.active_source = queue;
+    }
+
+    /// Source being received from, while the receive flow runs (or is paused).
+    pub fn receiving(&self) -> Option<&str> {
+        matches!(self.consume_state, FlowState::Running | FlowState::Starting | FlowState::Paused)
+            .then_some(self.active_source.as_str())
     }
 
     pub fn on_send_finished(&mut self, ticket: u64) {

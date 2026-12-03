@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
-use solace_core::{paths, AppConfig, CollectorConfig, ConnectionInfo, ExcludeFilter};
+use solace_core::{paths, AppConfig, CollectorConfig, ConnectionInfo, ExcludeFilter, ReconnectConfig, MAX_HOSTS};
 use solace_engine::collect::{compile_patterns, CollectFormat};
 
 use crate::{theme, widgets};
@@ -68,6 +68,11 @@ pub fn validate(cfg: &AppConfig) -> Vec<String> {
         }
         if c.host_name.trim().is_empty() {
             errors.push(tr!("settings.host_empty", label = label));
+        } else if c.hosts().len() > MAX_HOSTS {
+            errors.push(tr!("settings.hosts_too_many", label = label, max = MAX_HOSTS));
+        }
+        if let Some(Err(e)) = c.reconnect.as_ref().map(ReconnectConfig::validate) {
+            errors.push(format!("{label}: {e:#}"));
         }
         if let Err(e) = ExcludeFilter::new(&non_empty(c.exclude_patterns())) {
             errors.push(format!("{label}: {e:#}"));
@@ -298,6 +303,7 @@ impl SettingsDialog {
                 });
             });
             ui.separator();
+            let global_reconnect = self.draft.reconnect;
             let show_password = &mut self.show_password;
             let Some(c) = self.draft.connections.get_mut(self.conn) else {
                 ui.label(tr!("settings.no_connection"));
@@ -305,7 +311,7 @@ impl SettingsDialog {
             };
             egui::Grid::new("settings-conn").num_columns(2).spacing([theme::GAP, theme::ROW_PAD]).show(ui, |ui| {
                 text_row(ui, tr!("field.alias"), &mut c.alias, tr!("hint.alias"));
-                text_row(ui, tr!("field.host"), &mut c.host_name, "tcp://host:55555");
+                text_row(ui, tr!("field.host"), &mut c.host_name, tr!("hint.hosts"));
                 text_row(ui, tr!("field.vpn"), &mut c.vpn_name, "default");
                 text_row(ui, tr!("field.user"), &mut c.user_name, "");
                 widgets::caption(ui, tr!("field.password"));
@@ -321,7 +327,7 @@ impl SettingsDialog {
                 ui.end_row();
                 text_row(ui, tr!("field.queue"), &mut c.queue_name, tr!("hint.queue"));
                 text_row(ui, tr!("field.reply_queue"), &mut c.reply_queue_name, "");
-                text_row(ui, tr!("field.semp_host"), &mut c.semp_host_name, "http://host:8080");
+                text_row(ui, tr!("field.semp_host"), &mut c.semp_host_name, tr!("hint.semp_hosts"));
                 opt_text_row(ui, tr!("field.time_key"), &mut c.time_key_variable, tr!("hint.inherits_general"));
                 widgets::caption(ui, tr!("field.exclude"));
                 let mut list = c.exclude_patterns.clone().unwrap_or_default();
@@ -329,6 +335,15 @@ impl SettingsDialog {
                     c.exclude_patterns = Some(list);
                 }
                 ui.end_row();
+                widgets::caption(ui, tr!("field.reconnect"));
+                let mut own = c.reconnect.is_some();
+                if ui.checkbox(&mut own, tr!("settings.reconnect_override")).changed() {
+                    c.reconnect = own.then_some(global_reconnect);
+                }
+                ui.end_row();
+                if let Some(r) = c.reconnect.as_mut() {
+                    reconnect_rows(ui, r);
+                }
             });
         });
     }
@@ -351,6 +366,10 @@ impl SettingsDialog {
             num_row(ui, tr!("field.spool_max"), &mut d.spool_max_mb, 1..=1_000_000);
             num_row(ui, tr!("field.spool_segment"), &mut d.spool_segment_mb, 1..=4_096);
             num_row(ui, tr!("field.hot_window"), &mut d.hot_max_mb, 1..=65_536);
+            widgets::caption(ui, tr!("field.reconnect"));
+            ui.label(RichText::new(tr!("settings.reconnect_note")).small().color(theme::palette(ui).text_dim));
+            ui.end_row();
+            reconnect_rows(ui, &mut d.reconnect);
         });
     }
 
@@ -409,6 +428,15 @@ fn opt_text_row(ui: &mut egui::Ui, label: &str, v: &mut Option<String>, hint: &s
         *v = (!text.is_empty()).then_some(text);
     }
     ui.end_row();
+}
+
+/// Connect / reconnect fields (`-1` = retry forever).
+fn reconnect_rows(ui: &mut egui::Ui, r: &mut ReconnectConfig) {
+    num_row(ui, tr!("field.connect_timeout"), &mut r.connect_timeout_ms, 100..=600_000);
+    num_row(ui, tr!("field.connect_retries"), &mut r.connect_retries, -1..=10_000);
+    num_row(ui, tr!("field.connect_retries_per_host"), &mut r.connect_retries_per_host, -1..=10_000);
+    num_row(ui, tr!("field.reconnect_retries"), &mut r.reconnect_retries, -1..=10_000);
+    num_row(ui, tr!("field.reconnect_wait"), &mut r.reconnect_retry_wait_ms, 0..=600_000);
 }
 
 fn num_row<T: egui::emath::Numeric>(ui: &mut egui::Ui, label: &str, v: &mut T, range: std::ops::RangeInclusive<T>) {

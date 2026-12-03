@@ -53,6 +53,33 @@ pub struct SolaceApp {
     settings: SettingsDialog,
     /// Settings save waiting for the user to confirm resetting open tabs.
     pending_save: Option<PendingSave>,
+    pending_close: Option<PendingClose>,
+    renaming: Option<Renaming>,
+    /// Screenshot helper: close all tabs once one receives or browses.
+    debug_close: bool,
+}
+
+/// Tab close waiting for the user to confirm (tabs with running flows).
+struct PendingClose {
+    ids: Vec<u64>,
+    /// (tab name, running flows) of the busy tabs.
+    busy: Vec<(String, Vec<String>)>,
+}
+
+/// Tab being renamed in place.
+struct Renaming {
+    id: u64,
+    text: String,
+    /// Focus the field on the next frame.
+    focus: bool,
+}
+
+enum TabAct {
+    Select(usize),
+    Rename(u64),
+    CommitRename,
+    CancelRename,
+    Close(Vec<u64>),
 }
 
 struct PendingSave {
@@ -100,6 +127,9 @@ impl SolaceApp {
             capture: Capture::from_env(),
             settings: SettingsDialog::default(),
             pending_save: None,
+            pending_close: None,
+            renaming: None,
+            debug_close: false,
             options,
         };
         app.reload_config();
@@ -151,7 +181,9 @@ impl SolaceApp {
     /// the last opened tab `collect`, `queues` (picker + consumer counts),
     /// `send` (publish `SOLACE_GUI_DEBUG_BODY` to topic demo/orders/kr with
     /// Listen reply on the reply queue), `search=TEXT`,
-    /// `select` (newest message), `consume` (queue consume confirmation).
+    /// `select` (newest message), `consume` (queue consume confirmation),
+    /// `rename=TEXT` (edit the last tab name), `close` (close all tabs once a
+    /// flow runs).
     fn debug_open(&mut self, ctx: &egui::Context) {
         let Ok(list) = std::env::var("SOLACE_GUI_DEBUG_OPEN") else { return };
         for token in list.split(',').map(str::trim) {
@@ -161,6 +193,19 @@ impl SolaceApp {
     }
 
     fn debug_one(&mut self, ctx: &egui::Context, what: &str, arg: &str) {
+        match what {
+            "rename" => {
+                if let Some(id) = self.tabs.last().map(|t| t.id()) {
+                    self.renaming = Some(Renaming { id, text: arg.to_string(), focus: true });
+                }
+                return;
+            }
+            "close" => {
+                self.debug_close = true;
+                return;
+            }
+            _ => {}
+        }
         let preset = self.config.collectors.first().cloned();
         let tab = self.tabs.last_mut();
         match (what, tab) {
@@ -278,9 +323,9 @@ impl SolaceApp {
     }
 
     fn close_tab(&mut self, idx: usize) {
-        if idx < self.tabs.len() {
-            self.tabs.remove(idx);
-            self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        if let Some(tab) = self.tabs.get(idx) {
+            let id = tab.id();
+            self.request_close(vec![id]);
         }
     }
 
@@ -494,10 +539,12 @@ impl SolaceApp {
 
     fn tab_strip(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui);
-        let mut close = None;
+        let ids: Vec<u64> = self.tabs.iter().map(|t| t.id()).collect();
+        let mut acts = Vec::new();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (i, tab) in self.tabs.iter().enumerate() {
+                let id = tab.id();
                 let selected = i == self.active;
                 let frame = egui::Frame::new()
                     .fill(if selected { p.bg } else { p.surface })
@@ -507,12 +554,57 @@ impl SolaceApp {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.label(RichText::new("●").color(theme::conn_color(p, &tab.state)));
-                        let title = RichText::new(tab.title()).color(if selected { p.text } else { p.text_dim });
-                        if ui.add(egui::Label::new(title).sense(egui::Sense::click())).clicked() {
-                            self.active = i;
+                        match &mut self.renaming {
+                            Some(r) if r.id == id => {
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut r.text)
+                                        .desired_width(160.0)
+                                        .hint_text(tab.default_title()),
+                                );
+                                if std::mem::take(&mut r.focus) {
+                                    resp.request_focus();
+                                }
+                                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                                    acts.push(TabAct::CancelRename);
+                                } else if resp.lost_focus() {
+                                    acts.push(TabAct::CommitRename);
+                                }
+                            }
+                            _ => {
+                                let title = RichText::new(tab.title()).color(if selected { p.text } else { p.text_dim });
+                                let resp = ui
+                                    .add(egui::Label::new(title).sense(egui::Sense::click()))
+                                    .on_hover_text(tr!("tabs.hover"));
+                                if resp.clicked() {
+                                    acts.push(TabAct::Select(i));
+                                }
+                                if resp.double_clicked() {
+                                    acts.push(TabAct::Rename(id));
+                                }
+                                resp.context_menu(|ui| {
+                                    if ui.button(tr!("tabs.rename")).clicked() {
+                                        acts.push(TabAct::Rename(id));
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
+                                    if ui.button(tr!("app.close_tab")).clicked() {
+                                        acts.push(TabAct::Close(vec![id]));
+                                        ui.close_menu();
+                                    }
+                                    let others: Vec<u64> = ids.iter().copied().filter(|&o| o != id).collect();
+                                    if ui.add_enabled(!others.is_empty(), egui::Button::new(tr!("tabs.close_others"))).clicked() {
+                                        acts.push(TabAct::Close(others));
+                                        ui.close_menu();
+                                    }
+                                    if ui.button(tr!("tabs.close_all")).clicked() {
+                                        acts.push(TabAct::Close(ids.clone()));
+                                        ui.close_menu();
+                                    }
+                                });
+                            }
                         }
                         if ui.add(egui::Button::new(RichText::new("×").color(p.text_dim)).frame(false)).on_hover_text(tr!("app.close_tab")).clicked() {
-                            close = Some(i);
+                            acts.push(TabAct::Close(vec![id]));
                         }
                     });
                 });
@@ -521,8 +613,85 @@ impl SolaceApp {
                 self.new_tab.open(&self.config);
             }
         });
-        if let Some(i) = close {
-            self.close_tab(i);
+        for act in acts {
+            match act {
+                TabAct::Select(i) => self.active = i,
+                TabAct::Rename(id) => {
+                    if let Some(tab) = self.tabs.iter().find(|t| t.id() == id) {
+                        self.renaming = Some(Renaming { id, text: tab.title().to_string(), focus: true });
+                    }
+                }
+                TabAct::CommitRename => {
+                    if let Some(r) = self.renaming.take() {
+                        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id() == r.id) {
+                            tab.set_title(Some(r.text));
+                        }
+                    }
+                }
+                TabAct::CancelRename => self.renaming = None,
+                TabAct::Close(ids) => self.request_close(ids),
+            }
+        }
+    }
+
+    /// Close tabs; asks first when any of them still receives or browses.
+    fn request_close(&mut self, ids: Vec<u64>) {
+        let busy: Vec<(String, Vec<String>)> = self
+            .tabs
+            .iter()
+            .filter(|t| ids.contains(&t.id()))
+            .map(|t| (t.title().to_string(), t.activity()))
+            .filter(|(_, activity)| !activity.is_empty())
+            .collect();
+        if busy.is_empty() {
+            self.close_ids(&ids);
+        } else {
+            self.pending_close = Some(PendingClose { ids, busy });
+        }
+    }
+
+    fn close_ids(&mut self, ids: &[u64]) {
+        self.active = remove_tabs(&mut self.tabs, self.active, ids);
+        if self.renaming.as_ref().is_some_and(|r| ids.contains(&r.id)) {
+            self.renaming = None;
+        }
+    }
+
+    /// Popup: tabs about to close still receive or browse.
+    fn confirm_close(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.pending_close else { return };
+        let mut decision = None;
+        let modal = egui::Modal::new(egui::Id::new("confirm-close")).show(ctx, |ui| {
+            let p = theme::palette(ui);
+            ui.set_width(460.0);
+            ui.heading(tr!("close.title"));
+            ui.add_space(6.0);
+            ui.label(tr!("close.intro"));
+            for (title, activity) in &pending.busy {
+                ui.label(RichText::new(format!("• {title} — {}", activity.join(", "))).color(p.warn));
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new(tr!("close.note")).small().color(p.text_dim));
+            ui.separator();
+            ui.horizontal(|ui| {
+                if widgets::primary(ui, tr!("common.ok"), true).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button(tr!("common.cancel")).clicked() {
+                    decision = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && decision.is_none() {
+            decision = Some(false);
+        }
+        match decision {
+            Some(true) => {
+                let p = self.pending_close.take().expect("checked above");
+                self.close_ids(&p.ids);
+            }
+            Some(false) => self.pending_close = None,
+            None => {}
         }
     }
 
@@ -633,6 +802,12 @@ impl eframe::App for SolaceApp {
             }
         }
         self.confirm_settings(ctx);
+        if self.debug_close && self.tabs.iter().any(|t| !t.activity().is_empty()) {
+            self.debug_close = false;
+            let ids = self.tabs.iter().map(|t| t.id()).collect();
+            self.request_close(ids);
+        }
+        self.confirm_close(ctx);
         match self.font_dialog.show(ctx) {
             FontAction::Preview(settings) => self.apply_fonts(ctx, &settings),
             FontAction::Commit(settings) => {
@@ -672,6 +847,16 @@ fn apply_language(code: Option<&str>) {
     tracing::info!(language = solace_i18n::language().code, "UI language");
 }
 
+/// Remove the tabs `ids`; returns the new active index (the same tab if it
+/// stays open, else the tab at the same position or the last one).
+fn remove_tabs(tabs: &mut Vec<SessionTab>, active: usize, ids: &[u64]) -> usize {
+    let active_id = tabs.get(active).map(|t| t.id());
+    tabs.retain(|t| !ids.contains(&t.id()));
+    active_id
+        .and_then(|a| tabs.iter().position(|t| t.id() == a))
+        .unwrap_or_else(|| active.min(tabs.len().saturating_sub(1)))
+}
+
 /// Apply settings changes to open tabs: a tab whose profile changed is
 /// replaced by a new one with the new settings (dropping the old tab drops its
 /// session, so flows unbind and the connection closes); a tab whose profile
@@ -690,7 +875,9 @@ fn reset_tabs(
             TabChange::Modified(info) => {
                 for tab in tabs.iter_mut().filter(|t| t.alias() == alias) {
                     let mode = tab.mode;
+                    let title = tab.custom_title().map(str::to_string);
                     *tab = SessionTab::new(*next_id, (**info).clone(), mode, connector.clone(), notify.clone(), config);
+                    tab.set_title(title);
                     *next_id += 1;
                     reset += 1;
                 }
@@ -720,6 +907,58 @@ mod tests {
             queue_name: "DEV/QUEUE".into(),
             ..Default::default()
         }
+    }
+
+    fn tab(id: u64, alias: &str, mode: Mode, connector: &Arc<dyn Connector>, config: &AppConfig) -> SessionTab {
+        SessionTab::new(id, conn(alias, "mock"), mode, connector.clone(), Arc::new(|| {}), config)
+    }
+
+    /// Rename: custom name, cleared by empty or the profile name.
+    #[test]
+    fn tab_rename() {
+        let connector: Arc<dyn Connector> = Arc::new(solace_engine::backend::MockConnector::isolated());
+        let config = AppConfig { spool_enabled: false, ..Default::default() };
+        let mut t = tab(1, "Dev", Mode::Exchange, &connector, &config);
+        assert_eq!(t.title(), "Dev");
+        t.set_title(Some("  주문 모니터 ".into()));
+        assert_eq!((t.title(), t.custom_title()), ("주문 모니터", Some("주문 모니터")));
+        t.set_title(Some("   ".into()));
+        assert_eq!((t.title(), t.custom_title()), ("Dev", None));
+        t.set_title(Some("Dev".into()));
+        assert_eq!(t.custom_title(), None);
+    }
+
+    /// A browsing tab reports its running flow; idle tabs report none.
+    /// Closing keeps the active tab when it stays open.
+    #[test]
+    fn busy_tabs_and_close() {
+        let connector: Arc<dyn Connector> = Arc::new(solace_engine::backend::MockConnector::isolated());
+        let config = AppConfig { spool_enabled: false, ..Default::default() };
+        let mut tabs = vec![
+            tab(1, "A", Mode::Browse, &connector, &config),
+            tab(2, "B", Mode::Exchange, &connector, &config),
+            tab(3, "C", Mode::Exchange, &connector, &config),
+        ];
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while tabs[0].activity().is_empty() && std::time::Instant::now() < deadline {
+            for t in &mut tabs {
+                t.pump();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let activity = tabs[0].activity();
+        assert_eq!(activity.len(), 1, "{activity:?}");
+        assert!(activity[0].contains("DEV/QUEUE"), "{activity:?}");
+        assert!(tabs[1].activity().is_empty() && tabs[2].activity().is_empty());
+
+        // Active C (index 2); close A: C stays active at its new index.
+        assert_eq!(remove_tabs(&mut tabs, 2, &[1]), 1);
+        assert_eq!(tabs.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![2, 3]);
+        // Close the active tab: the neighbour becomes active.
+        assert_eq!(remove_tabs(&mut tabs, 1, &[3]), 0);
+        // Close all.
+        assert_eq!(remove_tabs(&mut tabs, 0, &[2]), 0);
+        assert!(tabs.is_empty());
     }
 
     /// Settings change with open tabs: the changed tab reconnects with the

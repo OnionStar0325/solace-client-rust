@@ -63,6 +63,12 @@ impl BrowseView {
         self.collectors = collectors;
     }
 
+    /// Source being browsed, while the browse flow runs (or is paused).
+    pub fn browsing(&self) -> Option<&str> {
+        matches!(self.state, FlowState::Running | FlowState::Starting | FlowState::Paused)
+            .then_some(self.active_queue.as_str())
+    }
+
     pub fn running(&self) -> bool {
         self.state == FlowState::Running
     }

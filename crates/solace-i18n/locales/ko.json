@@ -210,7 +210,13 @@
     "spool_dir": "스풀 디렉터리",
     "spool_max": "스풀 최대 (MB)",
     "spool_segment": "스풀 세그먼트 (MB)",
-    "hot_window": "메모리 유지 구간 (MB)"
+    "hot_window": "메모리 유지 구간 (MB)",
+    "reconnect": "재연결",
+    "connect_timeout": "연결 타임아웃 (ms)",
+    "connect_retries": "연결 재시도",
+    "connect_retries_per_host": "호스트별 재시도",
+    "reconnect_retries": "재연결 재시도",
+    "reconnect_wait": "재시도 대기 (ms)"
   },
   "hint": {
     "alias": "탭 제목 / CLI -a 값",
@@ -225,7 +231,9 @@
     "patterns": "한 줄에 정규식 하나; 하나라도 일치하면 메시지 저장",
     "output": ".jsonl 또는 .db / .sqlite (이어서 추가)",
     "format": "비우면 확장자로 판단; jsonl | sqlite",
-    "table": "SQLite 테이블, 기본값 messages"
+    "table": "SQLite 테이블, 기본값 messages",
+    "hosts": "tcp://host:55555  또는  tcp://a:55555, tcp://b:55555",
+    "semp_hosts": "http://host:8080  또는  http://a:8080, http://b:8080"
   },
   "new_tab": {
     "title": "새 세션",
@@ -276,7 +284,10 @@
     "global_exclude": "전역 제외 패턴: {error}",
     "name_empty": "{label}: 이름이 비어 있습니다",
     "name_duplicate": "{label}: 이름이 중복되었습니다",
-    "output_empty": "{label}: 출력이 비어 있습니다"
+    "output_empty": "{label}: 출력이 비어 있습니다",
+    "reconnect_override": "프로필 전용 설정 (해제 시 일반 설정)",
+    "reconnect_note": "호스트 목록은 순서대로 시도. 재시도: -1 = 무제한, 0 = 안 함.",
+    "hosts_too_many": "{label}: 호스트가 {max}개를 넘습니다"
   },
   "engine": {
     "collector_failed": "수집기 `{name}`: {error}",
@@ -304,5 +315,18 @@
     "preview": "미리 보기",
     "reset": "기본값으로",
     "load_failed": "글꼴 {name}을(를) 사용할 수 없어 기본 글꼴을 씁니다: {error}"
+  },
+  "tabs": {
+    "hover": "더블클릭: 이름 바꾸기 · 오른쪽 클릭: 메뉴",
+    "rename": "이름 바꾸기…",
+    "close_others": "다른 탭 닫기",
+    "close_all": "모든 탭 닫기"
+  },
+  "close": {
+    "title": "실행 중인 탭 닫기",
+    "intro": "다음 탭은 아직 수신 또는 브라우즈 중입니다:",
+    "receiving": "{source} 수신 중",
+    "browsing": "{source} 브라우즈 중",
+    "note": "닫으면 중지되고 로그는 버려집니다(보관하지 않은 스풀은 삭제)."
   }
 }

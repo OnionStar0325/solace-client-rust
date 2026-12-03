@@ -230,6 +230,9 @@ solace-client --mock</code></pre>
   <tr><td><code>SolclientLibrary</code></td><td>libsolclient file or folder.</td></tr>
   <tr><td><code>SpoolEnabled</code>, <code>SpoolDir</code>, <code>SpoolMaxMB</code>, <code>SpoolSegmentMB</code>, <code>HotMaxMB</code></td><td>Browse spool: on/off, folder, disk cap, segment size, memory window.</td></tr>
   <tr><td><code>Collectors</code></td><td>Collector presets: <code>Name</code>, <code>Patterns</code>, <code>Output</code>, optional <code>Format</code> (<code>jsonl</code>/<code>sqlite</code>), <code>Table</code>.</td></tr>
+  <tr><td><code>HostName</code></td><td>One host or a failover list, comma separated (max 16): <code>"tcp://a:55555, tcp://b:55555"</code>. Tried in order on connect and reconnect.</td></tr>
+  <tr><td><code>SEMPHostName</code></td><td>One SEMP URL or a comma separated list (e.g. both brokers of an HA pair). Down host or HTTP 5xx: the next one is tried; HTTP 4xx is reported as is.</td></tr>
+  <tr><td><code>Reconnect</code></td><td>Global; a profile may have its own. <code>ConnectTimeoutMs</code> 10000, <code>ConnectRetries</code> 0, <code>ConnectRetriesPerHost</code> 0, <code>ReconnectRetries</code> 3, <code>ReconnectRetryWaitMs</code> 3000 (defaults; -1 = forever, 0 = none).</td></tr>
 </table>
 <table class="ko">
   <tr><th>키</th><th>의미</th></tr>
@@ -241,14 +244,19 @@ solace-client --mock</code></pre>
   <tr><td><code>SolclientLibrary</code></td><td>libsolclient 파일 또는 폴더.</td></tr>
   <tr><td><code>SpoolEnabled</code>, <code>SpoolDir</code>, <code>SpoolMaxMB</code>, <code>SpoolSegmentMB</code>, <code>HotMaxMB</code></td><td>브라우즈 스풀: 사용 여부, 폴더, 디스크 상한, 세그먼트 크기, 메모리 유지 구간.</td></tr>
   <tr><td><code>Collectors</code></td><td>수집 프리셋: <code>Name</code>, <code>Patterns</code>, <code>Output</code>, 선택 <code>Format</code>(<code>jsonl</code>/<code>sqlite</code>), <code>Table</code>.</td></tr>
+  <tr><td><code>HostName</code></td><td>호스트 1개 또는 장애 조치 목록, 쉼표 구분(최대 16개): <code>"tcp://a:55555, tcp://b:55555"</code>. 접속·재접속 때 순서대로 시도.</td></tr>
+  <tr><td><code>SEMPHostName</code></td><td>SEMP URL 1개 또는 쉼표 구분 목록(예: HA 쌍의 두 브로커). 접속 실패·HTTP 5xx면 다음 호스트 시도, HTTP 4xx는 그대로 오류 표시.</td></tr>
+  <tr><td><code>Reconnect</code></td><td>전역, 프로필별 덮어쓰기 가능. <code>ConnectTimeoutMs</code> 10000, <code>ConnectRetries</code> 0, <code>ConnectRetriesPerHost</code> 0, <code>ReconnectRetries</code> 3, <code>ReconnectRetryWaitMs</code> 3000 (기본값. -1 = 무제한, 0 = 안 함).</td></tr>
 </table>
 <ul class="en">
   <li>Message variables: <code>${1}</code>, <code>${2}</code>… (CLI arguments), <code>${TimeKey}</code>, <code>$[1,2,3]</code> (random digit from the list).</li>
   <li>Passwords are stored in plain text in this file.</li>
+  <li>After a reconnect, topic subscriptions and queue flows (receive, browse) are restored automatically.</li>
 </ul>
 <ul class="ko">
   <li>메시지 변수: <code>${1}</code>, <code>${2}</code>… (CLI 인자), <code>${TimeKey}</code>, <code>$[1,2,3]</code> (목록 중 무작위 숫자).</li>
   <li>비밀번호는 이 파일에 평문으로 저장됨.</li>
+  <li>재접속되면 토픽 구독과 큐 플로우(수신, 브라우즈)는 자동 복구.</li>
 </ul>
 
 <!-- ============================================================ -->
@@ -261,12 +269,18 @@ solace-client --mock</code></pre>
   <li><b>Connect</b>: open a tab in Send / Receive mode. <b>Browse</b>: open in Browse mode.</li>
   <li><b>+</b> or <kbd>Ctrl+T</kbd>: New session dialog.</li>
   <li>Tab dot color: green connected, yellow connecting, red failed / disconnected.</li>
+  <li>Rename a tab: double-click its name, <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels, empty = profile name.</li>
+  <li>Right-click a tab: <b>Rename…</b>, <b>Close tab</b>, <b>Close other tabs</b>, <b>Close all tabs</b>.</li>
+  <li>Closing tabs that still receive or browse asks first; they close only on <b>OK</b>.</li>
   <li>Status bar: library in use, config file, tab count, last message (toast).</li>
 </ul>
 <ul class="ko">
   <li><b>연결</b>: 송신 / 수신 모드로 탭 열기. <b>브라우즈</b>: 브라우즈 모드로 열기.</li>
   <li><b>+</b> 또는 <kbd>Ctrl+T</kbd>: 새 세션 창.</li>
   <li>탭 점 색: 초록 연결됨, 노랑 연결 중, 빨강 실패 / 끊김.</li>
+  <li>탭 이름 바꾸기: 이름 더블클릭, <kbd>Enter</kbd> 저장, <kbd>Esc</kbd> 취소, 비우면 프로필 이름.</li>
+  <li>탭 오른쪽 클릭: <b>이름 바꾸기…</b>, <b>탭 닫기</b>, <b>다른 탭 닫기</b>, <b>모든 탭 닫기</b>.</li>
+  <li>수신 / 브라우즈 중인 탭을 닫으면 먼저 확인. <b>확인</b>을 눌러야 닫힘.</li>
   <li>상태 줄: 사용 중인 라이브러리, 설정 파일, 탭 수, 최근 알림.</li>
 </ul>
 

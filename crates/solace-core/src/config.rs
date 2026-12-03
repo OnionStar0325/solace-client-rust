@@ -20,18 +20,73 @@ pub const DEFAULT_SPOOL_MAX_MB: u64 = 2_048;
 pub const DEFAULT_SPOOL_SEGMENT_MB: u64 = 256;
 pub const DEFAULT_HOT_MAX_MB: u64 = 256;
 
+/// Hosts per profile accepted by the Solace C API (`SESSION_HOST` list).
+pub const MAX_HOSTS: usize = 16;
+
+/// Connect / reconnect behaviour of a messaging session (Solace session
+/// properties). Global in `Reconnect`, optionally overridden per profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct ReconnectConfig {
+    /// Timeout of one connect attempt (`SESSION_CONNECT_TIMEOUT_MS`).
+    pub connect_timeout_ms: u32,
+    /// Extra passes over the host list for the first connect; -1 = forever
+    /// (`SESSION_CONNECT_RETRIES`).
+    pub connect_retries: i32,
+    /// Attempts on one host before moving to the next; -1 = forever
+    /// (`SESSION_CONNECT_RETRIES_PER_HOST`).
+    pub connect_retries_per_host: i32,
+    /// Passes over the host list after the connection was lost; -1 =
+    /// forever, 0 = no reconnect (`SESSION_RECONNECT_RETRIES`).
+    pub reconnect_retries: i32,
+    /// Wait between attempts (`SESSION_RECONNECT_RETRY_WAIT_MS`).
+    pub reconnect_retry_wait_ms: u32,
+}
+
+impl Default for ReconnectConfig {
+    fn default() -> Self {
+        Self {
+            connect_timeout_ms: 10_000,
+            connect_retries: 0,
+            connect_retries_per_host: 0,
+            reconnect_retries: 3,
+            reconnect_retry_wait_ms: 3_000,
+        }
+    }
+}
+
+impl ReconnectConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(self.connect_timeout_ms > 0, "ConnectTimeoutMs must be greater than 0");
+        for (name, v) in [
+            ("ConnectRetries", self.connect_retries),
+            ("ConnectRetriesPerHost", self.connect_retries_per_host),
+            ("ReconnectRetries", self.reconnect_retries),
+        ] {
+            anyhow::ensure!(v >= -1, "{name} must be -1 (forever) or more");
+        }
+        Ok(())
+    }
+}
+
 /// One broker connection profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct ConnectionInfo {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub alias: String,
+    /// One host or a failover list (`tcp://a:55555, tcp://b:55555`), tried in order.
     pub host_name: String,
     #[serde(rename = "VPNName")]
     pub vpn_name: String,
     pub queue_name: String,
     pub user_name: String,
     pub password: String,
+    /// SEMP v2 URL, or a list (e.g. both brokers of an HA pair) tried in order.
     #[serde(rename = "SEMPHostName")]
     pub semp_host_name: String,
     pub reply_queue_name: String,
@@ -39,6 +94,9 @@ pub struct ConnectionInfo {
     pub time_key_variable: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_patterns: Option<Vec<String>>,
+    /// Profile's own connect / reconnect settings; `None` = global `Reconnect`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconnect: Option<ReconnectConfig>,
 }
 
 impl ConnectionInfo {
@@ -51,9 +109,29 @@ impl ConnectionInfo {
         }
     }
 
+    /// Hosts of `HostName` (separated by commas, semicolons or white space).
+    pub fn hosts(&self) -> Vec<&str> {
+        self.host_name.split([',', ';', ' ', '\t', '\r', '\n']).filter(|h| !h.is_empty()).collect()
+    }
+
+    /// Host list in the form the Solace API takes (`a,b,c`).
+    pub fn session_host(&self) -> String {
+        self.hosts().join(",")
+    }
+
+    /// Effective connect / reconnect settings (profile, else defaults).
+    pub fn reconnect_settings(&self) -> ReconnectConfig {
+        self.reconnect.unwrap_or_default()
+    }
+
     /// Validate fields required for a messaging session.
     pub fn validate(&self) -> Result<()> {
-        anyhow::ensure!(!self.host_name.trim().is_empty(), "HostName must be non-empty");
+        let hosts = self.hosts().len();
+        anyhow::ensure!(hosts > 0, "HostName must be non-empty");
+        anyhow::ensure!(hosts <= MAX_HOSTS, "HostName lists {hosts} hosts; at most {MAX_HOSTS} are allowed");
+        if let Some(r) = &self.reconnect {
+            r.validate()?;
+        }
         anyhow::ensure!(!self.vpn_name.trim().is_empty(), "VPNName must be non-empty");
         anyhow::ensure!(!self.user_name.trim().is_empty(), "UserName must be non-empty");
         Ok(())
@@ -101,6 +179,9 @@ pub struct AppConfig {
     /// Named collection filters for browsing (GUI presets, `--collect NAME`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub collectors: Vec<CollectorConfig>,
+    /// Connect / reconnect settings of profiles without their own `Reconnect`.
+    #[serde(skip_serializing_if = "ReconnectConfig::is_default")]
+    pub reconnect: ReconnectConfig,
 }
 
 /// Collection filter: browsed messages whose body matches any of the
@@ -138,6 +219,7 @@ impl Default for AppConfig {
             spool_segment_mb: DEFAULT_SPOOL_SEGMENT_MB,
             hot_max_mb: DEFAULT_HOT_MAX_MB,
             collectors: Vec::new(),
+            reconnect: ReconnectConfig::default(),
         }
     }
 }
@@ -225,6 +307,9 @@ impl AppConfig {
             }
             if conn.exclude_patterns.as_ref().is_none_or(Vec::is_empty) {
                 conn.exclude_patterns = Some(self.exclude_patterns.clone());
+            }
+            if conn.reconnect.is_none() {
+                conn.reconnect = Some(self.reconnect);
             }
         }
     }
@@ -333,5 +418,39 @@ mod tests {
     fn global_exclude_patterns_absent_does_not_panic() {
         let cfg = AppConfig::from_json(r#"{"ConnInfoList":[{"HostName":"h"}]}"#).unwrap();
         assert!(cfg.connections[0].exclude_patterns().is_empty());
+    }
+    #[test]
+    fn host_lists_and_reconnect_settings() {
+        let cfg = AppConfig::from_json(
+            r#"{"ConnInfoList":[
+                {"Alias":"HA","HostName":"tcp://a:55555, tcp://b:55555;tcp://c:55555","VPNName":"v","UserName":"u",
+                 "Reconnect":{"ReconnectRetries":-1,"ReconnectRetryWaitMs":1000}},
+                {"Alias":"One","HostName":"tcp://a:55555","VPNName":"v","UserName":"u"}],
+              "Reconnect":{"ConnectRetries":2,"ConnectTimeoutMs":5000}}"#,
+        )
+        .unwrap();
+        let ha = cfg.find("HA").unwrap();
+        assert_eq!(ha.hosts(), ["tcp://a:55555", "tcp://b:55555", "tcp://c:55555"]);
+        assert_eq!(ha.session_host(), "tcp://a:55555,tcp://b:55555,tcp://c:55555");
+        // Profile override: unspecified keys take the built-in defaults.
+        let r = ha.reconnect_settings();
+        assert_eq!((r.reconnect_retries, r.reconnect_retry_wait_ms, r.connect_retries), (-1, 1000, 0));
+        // Without an override the profile inherits the global settings.
+        let r = cfg.find("One").unwrap().reconnect_settings();
+        assert_eq!((r.connect_retries, r.connect_timeout_ms, r.reconnect_retries), (2, 5000, 3));
+        assert!(ha.validate().is_ok());
+
+        let many = ConnectionInfo {
+            host_name: (0..17).map(|i| format!("tcp://h{i}:55555")).collect::<Vec<_>>().join(","),
+            vpn_name: "v".into(),
+            user_name: "u".into(),
+            ..Default::default()
+        };
+        assert!(many.validate().unwrap_err().to_string().contains("at most 16"));
+        let bad = ReconnectConfig { reconnect_retries: -2, ..Default::default() };
+        assert!(bad.validate().is_err());
+        // Defaults are not written back to the file.
+        let text = serde_json::to_string(&AppConfig::default()).unwrap();
+        assert!(!text.contains("Reconnect"), "{text}");
     }
 }

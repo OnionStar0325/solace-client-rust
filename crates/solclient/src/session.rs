@@ -64,7 +64,13 @@ pub struct SessionOptions {
     pub password: String,
     pub client_name: Option<String>,
     pub connect_timeout_ms: u32,
+    /// Extra passes over the host list on the first connect (-1 = forever).
+    pub connect_retries: i32,
+    /// Attempts per host before the next one (-1 = forever).
+    pub connect_retries_per_host: i32,
+    /// Passes over the host list after a connection loss (-1 = forever).
     pub reconnect_retries: i32,
+    pub reconnect_retry_wait_ms: u32,
 }
 
 impl Default for SessionOptions {
@@ -76,7 +82,10 @@ impl Default for SessionOptions {
             password: String::new(),
             client_name: None,
             connect_timeout_ms: 10_000,
+            connect_retries: 0,
+            connect_retries_per_host: 0,
             reconnect_retries: 3,
+            reconnect_retry_wait_ms: 3_000,
         }
     }
 }
@@ -154,7 +163,13 @@ impl Session {
             .set("SESSION_USERNAME", &opts.user)?
             .set("SESSION_PASSWORD", &opts.password)?
             .set("SESSION_CONNECT_TIMEOUT_MS", opts.connect_timeout_ms.to_string())?
+            .set("SESSION_CONNECT_RETRIES", opts.connect_retries.to_string())?
+            .set("SESSION_CONNECT_RETRIES_PER_HOST", opts.connect_retries_per_host.to_string())?
             .set("SESSION_RECONNECT_RETRIES", opts.reconnect_retries.to_string())?
+            .set("SESSION_RECONNECT_RETRY_WAIT_MS", opts.reconnect_retry_wait_ms.to_string())?
+            // Topic subscriptions survive a reconnect (the API re-adds them;
+            // off by default, which silently stops topic receives).
+            .set("SESSION_REAPPLY_SUBSCRIPTIONS", "1")?
             .set("SESSION_RCV_TIMESTAMP", "1")?
             .set("SESSION_SEND_TIMESTAMP", "1")?;
         if let Some(name) = opts.client_name.as_deref().filter(|n| !n.is_empty()) {
