@@ -44,6 +44,8 @@ pub struct ExchangeView {
     pub log: MessageLog,
     /// Screenshot helper: body to publish once connected.
     debug_send: Option<String>,
+    /// Queue waiting for the user to confirm consuming (messages are removed).
+    confirm_consume: Option<String>,
 }
 
 impl ExchangeView {
@@ -68,7 +70,12 @@ impl ExchangeView {
             consume_state: FlowState::Idle,
             log: MessageLog::new(id.with("log"), LogStore::memory(capacity)),
             debug_send: None,
+            confirm_consume: None,
         }
+    }
+
+    pub fn debug_consume(&mut self) {
+        self.confirm_consume = Some(self.consume_queue.trim().to_string());
     }
 
     pub fn debug_send(&mut self, body: &str) {
@@ -211,10 +218,12 @@ impl ExchangeView {
                 })
                 .clicked()
             {
-                handle.start_source(FlowKind::Consume, source);
+                self.start_receive(handle, source);
             }
             widgets::status(ui, theme::flow_color(p, &self.consume_state), flow_label(&self.consume_state));
         });
+
+        self.confirm_consume_ui(ui.ctx(), handle, connected);
 
         egui::TopBottomPanel::top(self.id.with("editor-panel"))
             .resizable(true)
@@ -229,6 +238,54 @@ impl ExchangeView {
             }
         });
         action
+    }
+
+    /// "Messages are removed from the queue" confirmation; consuming starts
+    /// only on OK.
+    fn confirm_consume_ui(&mut self, ctx: &egui::Context, handle: &SessionHandle, connected: bool) {
+        let Some(queue) = self.confirm_consume.clone() else { return };
+        let mut decision = None;
+        let modal = egui::Modal::new(self.id.with("confirm-consume")).show(ctx, |ui| {
+            let p = theme::palette(ui);
+            ui.set_width(440.0);
+            ui.heading(tr!("exchange.consume_confirm_title"));
+            ui.add_space(6.0);
+            ui.label(RichText::new(tr!("exchange.consume_confirm_text", queue = queue)).color(p.warn));
+            ui.add_space(4.0);
+            ui.label(RichText::new(tr!("exchange.consume_confirm_note")).small().color(p.text_dim));
+            ui.separator();
+            ui.horizontal(|ui| {
+                if widgets::primary(ui, tr!("common.ok"), connected).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button(tr!("common.cancel")).clicked() {
+                    decision = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && decision.is_none() {
+            decision = Some(false);
+        }
+        if let Some(ok) = decision {
+            self.finish_consume_confirm(ok, handle);
+        }
+    }
+
+    /// Start button: topics subscribe at once; a queue is consumed (messages
+    /// removed) only after the user confirms.
+    fn start_receive(&mut self, handle: &SessionHandle, source: FlowSource) {
+        match source {
+            FlowSource::Queue(queue) => self.confirm_consume = Some(queue),
+            topics => handle.start_source(FlowKind::Consume, topics),
+        }
+    }
+
+    fn finish_consume_confirm(&mut self, ok: bool, handle: &SessionHandle) {
+        if let Some(queue) = self.confirm_consume.take() {
+            if ok {
+                handle.start_source(FlowKind::Consume, FlowSource::Queue(queue));
+            }
+        }
     }
 
     fn editor_ui(&mut self, ui: &mut egui::Ui, handle: &SessionHandle, shared: &Shared<'_>, connected: bool) {
@@ -340,5 +397,58 @@ fn encoding_label(e: PayloadEncoding) -> &'static str {
     match e {
         PayloadEncoding::SdtStream => tr!("encoding.sdt_stream"),
         PayloadEncoding::Binary => tr!("encoding.binary"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solace_engine::{ConnState, SessionEvent};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    fn wait(handle: &SessionHandle, secs: u64, pred: impl Fn(&SessionEvent) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < deadline {
+            if handle.drain(1_000).iter().any(&pred) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    fn consume_running(e: &SessionEvent) -> bool {
+        matches!(e, SessionEvent::Flow { kind: FlowKind::Consume, state: FlowState::Running, .. })
+    }
+
+    /// Start on a queue only asks; Cancel starts nothing, OK starts consuming.
+    #[test]
+    fn queue_receive_needs_confirmation() {
+        let info = ConnectionInfo { alias: "M".into(), host_name: "mock".into(), vpn_name: "v".into(), user_name: "u".into(), ..Default::default() };
+        let handle = SessionHandle::spawn(Arc::new(solace_engine::backend::MockConnector::isolated()), info.clone(), Arc::new(|| {}));
+        assert!(wait(&handle, 5, |e| matches!(e, SessionEvent::State(ConnState::Connected))));
+        let mut view = ExchangeView::new(egui::Id::new("x"), &info, 100);
+
+        view.start_receive(&handle, FlowSource::Queue("DEV/QUEUE".into()));
+        assert_eq!(view.confirm_consume.as_deref(), Some("DEV/QUEUE"), "asks first");
+        // The dialog renders.
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| view.confirm_consume_ui(ctx, &handle, true));
+        assert!(view.confirm_consume.is_some(), "still waiting for the user");
+        assert!(!wait(&handle, 1, consume_running), "nothing consumed before OK");
+
+        view.finish_consume_confirm(false, &handle);
+        assert!(view.confirm_consume.is_none());
+        assert!(!wait(&handle, 1, consume_running), "Cancel does not consume");
+
+        view.start_receive(&handle, FlowSource::Queue("DEV/QUEUE".into()));
+        view.finish_consume_confirm(true, &handle);
+        assert!(wait(&handle, 5, consume_running), "OK starts consuming");
+
+        // Topics do not remove anything: no confirmation.
+        let mut topic_view = ExchangeView::new(egui::Id::new("y"), &info, 100);
+        topic_view.start_receive(&handle, FlowSource::topics_from("a/>"));
+        assert!(topic_view.confirm_consume.is_none());
     }
 }

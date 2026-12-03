@@ -295,6 +295,7 @@ solace-client --mock</code></pre>
   <li>Encoding: SDT stream (original client compatible) or Binary.</li>
   <li><b>Listen reply</b>: sets reply-to (queue or topic) and matches the reply by correlation id.</li>
   <li><b>Receive</b>: consume a queue (messages are removed) or subscribe to topics (<code>*</code>, <code>&gt;</code>).</li>
+  <li>Queue receive asks first: consuming starts only after <b>OK</b> in the "Consume from queue" dialog.</li>
   <li>Editor: <b>Send</b> / <kbd>Ctrl+Enter</kbd>, <b>Format JSON</b>, <b>Remove escapes</b>, history <kbd>Alt+↑/↓</kbd>, aliases expand on word + <kbd>Space</kbd>.</li>
   <li>Variables expand on send: <code>${TimeKey}</code>, <code>$[1,2,3]</code>.</li>
   <li>Log rows: SENT, REPLY, RECV, INFO, ERROR. Detail pane: <b>Copy</b>, <b>Use as message</b>.</li>
@@ -305,6 +306,7 @@ solace-client --mock</code></pre>
   <li>인코딩: SDT 스트림(원본 호환) 또는 바이너리.</li>
   <li><b>응답 대기</b>: reply-to(큐 또는 토픽) 지정, correlation id로 응답 매칭.</li>
   <li><b>수신</b>: 큐 소비(메시지 삭제됨) 또는 토픽 구독(<code>*</code>, <code>&gt;</code>).</li>
+  <li>큐 수신은 먼저 확인: "큐 소비 확인" 창에서 <b>확인</b>을 눌러야 소비 시작.</li>
   <li>편집기: <b>전송</b> / <kbd>Ctrl+Enter</kbd>, <b>JSON 포맷</b>, <b>이스케이프 제거</b>, 히스토리 <kbd>Alt+↑/↓</kbd>, 별칭은 단어 + <kbd>Space</kbd>로 치환.</li>
   <li>전송 시 변수 치환: <code>${TimeKey}</code>, <code>$[1,2,3]</code>.</li>
   <li>로그 종류: SENT, REPLY, RECV, INFO, ERROR. 상세 창: <b>복사</b>, <b>메시지로 사용</b>.</li>

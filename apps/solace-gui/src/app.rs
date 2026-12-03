@@ -151,7 +151,7 @@ impl SolaceApp {
     /// the last opened tab `collect`, `queues` (picker + consumer counts),
     /// `send` (publish `SOLACE_GUI_DEBUG_BODY` to topic demo/orders/kr with
     /// Listen reply on the reply queue), `search=TEXT`,
-    /// `select` (newest message).
+    /// `select` (newest message), `consume` (queue consume confirmation).
     fn debug_open(&mut self, ctx: &egui::Context) {
         let Ok(list) = std::env::var("SOLACE_GUI_DEBUG_OPEN") else { return };
         for token in list.split(',').map(str::trim) {
@@ -183,6 +183,7 @@ impl SolaceApp {
             }
             ("search", Some(tab)) => tab.debug_search(arg),
             ("select", Some(tab)) => tab.debug_select(),
+            ("consume", Some(tab)) => tab.debug_consume(),
             ("confirm", _) => self.debug_confirm(),
             (other, _) => tracing::warn!(token = other, "unknown SOLACE_GUI_DEBUG_OPEN token"),
         }

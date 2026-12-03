@@ -253,6 +253,11 @@ impl SessionTab {
         self.exchange.debug_send(body);
     }
 
+    /// Screenshot helper: show the queue consume confirmation.
+    pub fn debug_consume(&mut self) {
+        self.exchange.debug_consume();
+    }
+
     /// Screenshot helper: search the log of the current mode.
     pub fn debug_search(&mut self, text: &str) {
         match self.mode {

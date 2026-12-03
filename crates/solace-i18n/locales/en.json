@@ -128,7 +128,10 @@
     "history": "history {n} (Alt+↑/↓)",
     "aliases": "{n} aliases (word + Space)",
     "time_key": "${{{key}}} = time key",
-    "editor_hint": "Message body. ${TimeKey}, $[1,2,3] and aliases are expanded on send / typing."
+    "editor_hint": "Message body. ${TimeKey}, $[1,2,3] and aliases are expanded on send / typing.",
+    "consume_confirm_title": "Consume from queue",
+    "consume_confirm_text": "Messages received from {queue} are removed from the queue.",
+    "consume_confirm_note": "To view messages without removing them, use Browse mode."
   },
   "log": {
     "search_hint": "Search",

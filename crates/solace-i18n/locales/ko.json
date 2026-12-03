@@ -128,7 +128,10 @@
     "history": "히스토리 {n} (Alt+↑/↓)",
     "aliases": "별칭 {n}개 (단어 + Space)",
     "time_key": "${{{key}}} = 타임 키",
-    "editor_hint": "메시지 본문. ${TimeKey}, $[1,2,3] 과 별칭은 전송 / 입력 시 치환됩니다."
+    "editor_hint": "메시지 본문. ${TimeKey}, $[1,2,3] 과 별칭은 전송 / 입력 시 치환됩니다.",
+    "consume_confirm_title": "큐 소비 확인",
+    "consume_confirm_text": "{queue}에서 수신한 메시지는 큐에서 삭제됩니다.",
+    "consume_confirm_note": "삭제하지 않고 보려면 브라우즈 모드를 사용하세요."
   },
   "log": {
     "search_hint": "검색",
