@@ -20,8 +20,10 @@ pub const DEFAULT_SPOOL_MAX_MB: u64 = 2_048;
 pub const DEFAULT_SPOOL_SEGMENT_MB: u64 = 256;
 pub const DEFAULT_HOT_MAX_MB: u64 = 256;
 
-/// Hosts per profile accepted by the Solace C API (`SESSION_HOST` list).
-pub const MAX_HOSTS: usize = 16;
+/// Most broker hosts one `HostName` may expand to (octet patterns included).
+pub const MAX_HOSTS: usize = 7;
+/// Most SEMP URLs one `SEMPHostName` may expand to.
+pub const MAX_SEMP_HOSTS: usize = 32;
 
 /// Connect / reconnect behaviour of a messaging session (Solace session
 /// properties). Global in `Reconnect`, optionally overridden per profile.
@@ -109,14 +111,21 @@ impl ConnectionInfo {
         }
     }
 
-    /// Hosts of `HostName` (separated by commas, semicolons or white space).
-    pub fn hosts(&self) -> Vec<&str> {
-        self.host_name.split([',', ';', ' ', '\t', '\r', '\n']).filter(|h| !h.is_empty()).collect()
+    /// Hosts of `HostName` in use order: list entries separated by commas,
+    /// semicolons or white space; IPv4 octet patterns (`10.0.0,1.1-3`)
+    /// expanded (see [`crate::hosts`]). At most [`MAX_HOSTS`].
+    pub fn hosts(&self) -> Result<Vec<String>> {
+        crate::hosts::expand(&self.host_name, MAX_HOSTS).context("HostName")
     }
 
     /// Host list in the form the Solace API takes (`a,b,c`).
-    pub fn session_host(&self) -> String {
-        self.hosts().join(",")
+    pub fn session_host(&self) -> Result<String> {
+        Ok(self.hosts()?.join(","))
+    }
+
+    /// SEMP URLs of `SEMPHostName` in use order (same syntax as `HostName`).
+    pub fn semp_hosts(&self) -> Result<Vec<String>> {
+        crate::hosts::expand(&self.semp_host_name, MAX_SEMP_HOSTS).context("SEMPHostName")
     }
 
     /// Effective connect / reconnect settings (profile, else defaults).
@@ -126,9 +135,7 @@ impl ConnectionInfo {
 
     /// Validate fields required for a messaging session.
     pub fn validate(&self) -> Result<()> {
-        let hosts = self.hosts().len();
-        anyhow::ensure!(hosts > 0, "HostName must be non-empty");
-        anyhow::ensure!(hosts <= MAX_HOSTS, "HostName lists {hosts} hosts; at most {MAX_HOSTS} are allowed");
+        anyhow::ensure!(!self.hosts()?.is_empty(), "HostName must be non-empty");
         if let Some(r) = &self.reconnect {
             r.validate()?;
         }
@@ -430,8 +437,8 @@ mod tests {
         )
         .unwrap();
         let ha = cfg.find("HA").unwrap();
-        assert_eq!(ha.hosts(), ["tcp://a:55555", "tcp://b:55555", "tcp://c:55555"]);
-        assert_eq!(ha.session_host(), "tcp://a:55555,tcp://b:55555,tcp://c:55555");
+        assert_eq!(ha.hosts().unwrap(), ["tcp://a:55555", "tcp://b:55555", "tcp://c:55555"]);
+        assert_eq!(ha.session_host().unwrap(), "tcp://a:55555,tcp://b:55555,tcp://c:55555");
         // Profile override: unspecified keys take the built-in defaults.
         let r = ha.reconnect_settings();
         assert_eq!((r.reconnect_retries, r.reconnect_retry_wait_ms, r.connect_retries), (-1, 1000, 0));
@@ -441,12 +448,23 @@ mod tests {
         assert!(ha.validate().is_ok());
 
         let many = ConnectionInfo {
-            host_name: (0..17).map(|i| format!("tcp://h{i}:55555")).collect::<Vec<_>>().join(","),
+            host_name: (0..8).map(|i| format!("tcp://h{i}:55555")).collect::<Vec<_>>().join(","),
             vpn_name: "v".into(),
             user_name: "u".into(),
             ..Default::default()
         };
-        assert!(many.validate().unwrap_err().to_string().contains("at most 16"));
+        assert!(format!("{:#}", many.validate().unwrap_err()).contains("more than 7"));
+        // IPv4 octet patterns: 6 hosts, narrowest range first.
+        let pattern = ConnectionInfo { host_name: "tcp://127.0.0,1.1-3:55555".into(), ..many.clone() };
+        assert_eq!(
+            pattern.session_host().unwrap(),
+            "tcp://127.0.0.1:55555,tcp://127.0.0.2:55555,tcp://127.0.0.3:55555,\
+             tcp://127.0.1.1:55555,tcp://127.0.1.2:55555,tcp://127.0.1.3:55555"
+        );
+        let too_wide = ConnectionInfo { host_name: "10.0.0,1.1-4".into(), ..many.clone() };
+        assert!(too_wide.validate().is_err(), "8 hosts > 7");
+        let semp = ConnectionInfo { semp_host_name: "http://10.0.0.1-2:8080".into(), ..many };
+        assert_eq!(semp.semp_hosts().unwrap(), ["http://10.0.0.1:8080", "http://10.0.0.2:8080"]);
         let bad = ReconnectConfig { reconnect_retries: -2, ..Default::default() };
         assert!(bad.validate().is_err());
         // Defaults are not written back to the file.

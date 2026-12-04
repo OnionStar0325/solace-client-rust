@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
-use solace_core::{paths, AppConfig, CollectorConfig, ConnectionInfo, ExcludeFilter, ReconnectConfig, MAX_HOSTS};
+use solace_core::{paths, AppConfig, CollectorConfig, ConnectionInfo, ExcludeFilter, ReconnectConfig};
 use solace_engine::collect::{compile_patterns, CollectFormat};
 
 use crate::{theme, widgets};
@@ -68,8 +68,11 @@ pub fn validate(cfg: &AppConfig) -> Vec<String> {
         }
         if c.host_name.trim().is_empty() {
             errors.push(tr!("settings.host_empty", label = label));
-        } else if c.hosts().len() > MAX_HOSTS {
-            errors.push(tr!("settings.hosts_too_many", label = label, max = MAX_HOSTS));
+        } else if let Err(e) = c.hosts() {
+            errors.push(format!("{label}: {e:#}"));
+        }
+        if let Err(e) = c.semp_hosts() {
+            errors.push(format!("{label}: {e:#}"));
         }
         if let Some(Err(e)) = c.reconnect.as_ref().map(ReconnectConfig::validate) {
             errors.push(format!("{label}: {e:#}"));

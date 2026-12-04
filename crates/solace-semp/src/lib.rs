@@ -110,11 +110,21 @@ impl SempClient {
             .timeout_connect(Duration::from_secs(5))
             .timeout(Duration::from_secs(30))
             .build();
-        let bases = hosts
-            .split([',', ';', ' ', '\t', '\r', '\n'])
-            .filter(|h| !h.is_empty())
-            .map(|h| format!("{}/SEMP/v2", h.trim_end_matches('/')))
-            .collect();
+        let hosts = hosts.split([',', ';', ' ', '\t', '\r', '\n']).filter(|h| !h.is_empty()).map(str::to_string).collect();
+        Self::with_hosts_agent(agent, hosts, user, password)
+    }
+
+    /// Already expanded host URLs, in use order.
+    pub fn with_hosts(hosts: Vec<String>, user: &str, password: &str) -> Self {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30))
+            .build();
+        Self::with_hosts_agent(agent, hosts, user, password)
+    }
+
+    fn with_hosts_agent(agent: ureq::Agent, hosts: Vec<String>, user: &str, password: &str) -> Self {
+        let bases = hosts.iter().map(|h| format!("{}/SEMP/v2", h.trim_end_matches('/'))).collect();
         let auth = format!("Basic {}", base64(format!("{user}:{password}").as_bytes()));
         Self { agent, bases, preferred: AtomicUsize::new(0), auth }
     }

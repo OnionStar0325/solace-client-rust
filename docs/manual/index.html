@@ -230,8 +230,8 @@ solace-client --mock</code></pre>
   <tr><td><code>SolclientLibrary</code></td><td>libsolclient file or folder.</td></tr>
   <tr><td><code>SpoolEnabled</code>, <code>SpoolDir</code>, <code>SpoolMaxMB</code>, <code>SpoolSegmentMB</code>, <code>HotMaxMB</code></td><td>Browse spool: on/off, folder, disk cap, segment size, memory window.</td></tr>
   <tr><td><code>Collectors</code></td><td>Collector presets: <code>Name</code>, <code>Patterns</code>, <code>Output</code>, optional <code>Format</code> (<code>jsonl</code>/<code>sqlite</code>), <code>Table</code>.</td></tr>
-  <tr><td><code>HostName</code></td><td>One host or a failover list, comma separated (max 16): <code>"tcp://a:55555, tcp://b:55555"</code>. Tried in order on connect and reconnect.</td></tr>
-  <tr><td><code>SEMPHostName</code></td><td>One SEMP URL or a comma separated list (e.g. both brokers of an HA pair). Down host or HTTP 5xx: the next one is tried; HTTP 4xx is reported as is.</td></tr>
+  <tr><td><code>HostName</code></td><td>One host or a failover list, comma separated (max 7): <code>"tcp://a:55555, tcp://b:55555"</code>. Tried in order on connect and reconnect. IPv4 octets accept <code>n-m</code> (range) and <code>n,m</code> (list): <code>tcp://127.0.0,1.1-3:55555</code> = 127.0.0.1, .0.2, .0.3, 127.0.1.1, .1.2, .1.3 (narrow range first). More than 7 resulting hosts is an error.</td></tr>
+  <tr><td><code>SEMPHostName</code></td><td>One SEMP URL or a comma separated list (e.g. both brokers of an HA pair); same octet patterns, at most 32 URLs. Down host or HTTP 5xx: the next one is tried; HTTP 4xx is reported as is.</td></tr>
   <tr><td><code>Reconnect</code></td><td>Global; a profile may have its own. <code>ConnectTimeoutMs</code> 10000, <code>ConnectRetries</code> 0, <code>ConnectRetriesPerHost</code> 0, <code>ReconnectRetries</code> 3, <code>ReconnectRetryWaitMs</code> 3000 (defaults; -1 = forever, 0 = none).</td></tr>
 </table>
 <table class="ko">
@@ -244,8 +244,8 @@ solace-client --mock</code></pre>
   <tr><td><code>SolclientLibrary</code></td><td>libsolclient 파일 또는 폴더.</td></tr>
   <tr><td><code>SpoolEnabled</code>, <code>SpoolDir</code>, <code>SpoolMaxMB</code>, <code>SpoolSegmentMB</code>, <code>HotMaxMB</code></td><td>브라우즈 스풀: 사용 여부, 폴더, 디스크 상한, 세그먼트 크기, 메모리 유지 구간.</td></tr>
   <tr><td><code>Collectors</code></td><td>수집 프리셋: <code>Name</code>, <code>Patterns</code>, <code>Output</code>, 선택 <code>Format</code>(<code>jsonl</code>/<code>sqlite</code>), <code>Table</code>.</td></tr>
-  <tr><td><code>HostName</code></td><td>호스트 1개 또는 장애 조치 목록, 쉼표 구분(최대 16개): <code>"tcp://a:55555, tcp://b:55555"</code>. 접속·재접속 때 순서대로 시도.</td></tr>
-  <tr><td><code>SEMPHostName</code></td><td>SEMP URL 1개 또는 쉼표 구분 목록(예: HA 쌍의 두 브로커). 접속 실패·HTTP 5xx면 다음 호스트 시도, HTTP 4xx는 그대로 오류 표시.</td></tr>
+  <tr><td><code>HostName</code></td><td>호스트 1개 또는 장애 조치 목록, 쉼표 구분(최대 7개): <code>"tcp://a:55555, tcp://b:55555"</code>. 접속·재접속 때 순서대로 시도. IPv4 옥텟에 <code>n-m</code>(범위), <code>n,m</code>(개별) 사용 가능: <code>tcp://127.0.0,1.1-3:55555</code> = 127.0.0.1, .0.2, .0.3, 127.0.1.1, .1.2, .1.3 (좁은 범위 먼저). 펼친 결과가 7개를 넘으면 오류.</td></tr>
+  <tr><td><code>SEMPHostName</code></td><td>SEMP URL 1개 또는 쉼표 구분 목록(예: HA 쌍의 두 브로커). 같은 옥텟 패턴 사용 가능, 최대 32개. 접속 실패·HTTP 5xx면 다음 호스트 시도, HTTP 4xx는 그대로 오류 표시.</td></tr>
   <tr><td><code>Reconnect</code></td><td>전역, 프로필별 덮어쓰기 가능. <code>ConnectTimeoutMs</code> 10000, <code>ConnectRetries</code> 0, <code>ConnectRetriesPerHost</code> 0, <code>ReconnectRetries</code> 3, <code>ReconnectRetryWaitMs</code> 3000 (기본값. -1 = 무제한, 0 = 안 함).</td></tr>
 </table>
 <ul class="en">

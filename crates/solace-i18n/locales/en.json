@@ -232,8 +232,8 @@
     "output": ".jsonl or .db / .sqlite (appended)",
     "format": "empty = by extension; jsonl | sqlite",
     "table": "SQLite table, default messages",
-    "hosts": "tcp://host:55555  or  tcp://a:55555, tcp://b:55555",
-    "semp_hosts": "http://host:8080  or  http://a:8080, http://b:8080"
+    "hosts": "tcp://host:55555  or  tcp://a:55555, tcp://10.0.0,1.1-3:55555",
+    "semp_hosts": "http://host:8080  or  http://a:8080, http://10.0.0.1-2:8080"
   },
   "new_tab": {
     "title": "New session",
@@ -286,8 +286,7 @@
     "name_duplicate": "{label}: name is used more than once",
     "output_empty": "{label}: output is empty",
     "reconnect_override": "own settings (otherwise General)",
-    "reconnect_note": "Host lists are tried in order. Retries: -1 = forever, 0 = none.",
-    "hosts_too_many": "{label}: more than {max} hosts"
+    "reconnect_note": "Host lists are tried in order; IPv4 octets accept ranges and lists (10.0.0,1.1-3, at most 7 hosts). Retries: -1 = forever, 0 = none."
   },
   "engine": {
     "collector_failed": "Collector `{name}`: {error}",

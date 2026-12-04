@@ -232,8 +232,8 @@
     "output": ".jsonl 또는 .db / .sqlite (이어서 추가)",
     "format": "비우면 확장자로 판단; jsonl | sqlite",
     "table": "SQLite 테이블, 기본값 messages",
-    "hosts": "tcp://host:55555  또는  tcp://a:55555, tcp://b:55555",
-    "semp_hosts": "http://host:8080  또는  http://a:8080, http://b:8080"
+    "hosts": "tcp://host:55555  또는  tcp://a:55555, tcp://10.0.0,1.1-3:55555",
+    "semp_hosts": "http://host:8080  또는  http://a:8080, http://10.0.0.1-2:8080"
   },
   "new_tab": {
     "title": "새 세션",
@@ -286,8 +286,7 @@
     "name_duplicate": "{label}: 이름이 중복되었습니다",
     "output_empty": "{label}: 출력이 비어 있습니다",
     "reconnect_override": "프로필 전용 설정 (해제 시 일반 설정)",
-    "reconnect_note": "호스트 목록은 순서대로 시도. 재시도: -1 = 무제한, 0 = 안 함.",
-    "hosts_too_many": "{label}: 호스트가 {max}개를 넘습니다"
+    "reconnect_note": "호스트 목록은 순서대로 시도. IPv4 옥텟에 범위·목록 사용 가능(10.0.0,1.1-3, 최대 7개). 재시도: -1 = 무제한, 0 = 안 함."
   },
   "engine": {
     "collector_failed": "수집기 `{name}`: {error}",

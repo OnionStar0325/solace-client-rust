@@ -8,10 +8,11 @@ pub mod config;
 pub mod content;
 pub mod filter;
 pub mod history;
+pub mod hosts;
 pub mod paths;
 pub mod template;
 
 pub use alias::{AliasItem, AliasList};
-pub use config::{AppConfig, CollectorConfig, ConnectionInfo, ReconnectConfig, MAX_HOSTS};
+pub use config::{AppConfig, CollectorConfig, ConnectionInfo, ReconnectConfig, MAX_HOSTS, MAX_SEMP_HOSTS};
 pub use filter::{ExcludeFilter, SearchQuery};
 pub use history::History;

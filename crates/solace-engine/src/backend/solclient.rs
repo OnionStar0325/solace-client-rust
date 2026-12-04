@@ -51,7 +51,7 @@ impl Connector for SolclientConnector {
         let r = info.reconnect_settings();
         let opts = SessionOptions {
             // Host list: the API tries the hosts in order (connect and reconnect).
-            host: info.session_host(),
+            host: info.session_host()?,
             vpn: info.vpn_name.clone(),
             user: info.user_name.clone(),
             password: info.password.clone(),
@@ -80,21 +80,26 @@ impl Connector for SolclientConnector {
             SessionEvent::RejectedMessage(why) => tracing::warn!(%why, "message rejected"),
             SessionEvent::Other { code, info } => tracing::debug!(code, %info, "session event"),
         }, Some(on_message))?;
-        tracing::info!(user = %info.user_name, vpn = %info.vpn_name, host = %info.host_name, "connecting");
+        tracing::info!(user = %info.user_name, vpn = %info.vpn_name, hosts = %opts.host, "connecting");
         session.connect()?;
         Ok(Arc::new(SolclientConnection { session, router }))
     }
 
     fn list_queues(&self, info: &ConnectionInfo) -> Result<Vec<QueueInfo>> {
-        anyhow::ensure!(!info.semp_host_name.is_empty(), "SEMPHostName is not configured");
-        SempClient::new(&info.semp_host_name, &info.user_name, &info.password).list_queues(&info.vpn_name)
+        semp_client(info)?.list_queues(&info.vpn_name)
     }
 
     fn count_consumers(&self, info: &ConnectionInfo, queues: &mut [QueueInfo]) -> Result<()> {
-        anyhow::ensure!(!info.semp_host_name.is_empty(), "SEMPHostName is not configured");
-        SempClient::new(&info.semp_host_name, &info.user_name, &info.password).count_consumers(&info.vpn_name, queues);
+        semp_client(info)?.count_consumers(&info.vpn_name, queues);
         Ok(())
     }
+}
+
+/// SEMP client over the expanded `SEMPHostName` list.
+fn semp_client(info: &ConnectionInfo) -> Result<SempClient> {
+    let hosts = info.semp_hosts()?;
+    anyhow::ensure!(!hosts.is_empty(), "SEMPHostName is not configured");
+    Ok(SempClient::with_hosts(hosts, &info.user_name, &info.password))
 }
 
 struct SolclientConnection {
