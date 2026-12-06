@@ -150,7 +150,7 @@
 </ul>
 <ul class="ko">
   <li>Solace PubSub+ 클라이언트: 데스크톱 앱 + 명령줄 도구.</li>
-  <li>탭 1개 = 브로커 세션 1개. 탭마다 <b>송신 / 수신</b> 모드와 <b>브라우즈</b> 모드.</li>
+  <li>탭 1개 = 브로커 세션 1개. 탭마다 <b>송신 / 수신</b> 모드와 <b>브라우즈</b> 모드 제공.</li>
   <li>두 모드는 백그라운드에서 계속 동작. 탭에 안 읽은 건수 표시.</li>
   <li>브라우즈 메시지는 디스크 스풀에 기록. 메모리에는 인덱스 + 최신 메시지만 유지.</li>
   <li>수집 필터: 일치하는 메시지를 JSON Lines 또는 SQLite에 저장.</li>
@@ -176,10 +176,10 @@ sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian<
   <li>No broker: <code>--mock</code> (in-process broker with <code>DEV/QUEUE</code>, <code>REPLY/DEV/QUEUE</code>, <code>DEMO/TICKER</code>).</li>
 </ul>
 <ul class="ko">
-  <li>빌드에는 불필요, 실제 브로커 접속 시에만 필요.</li>
+  <li>빌드 시에는 불필요하며, 실제 브로커 접속 시에만 필요.</li>
   <li>Windows <code>libsolclient.dll</code> (+ <code>libcrypto*.dll</code>, <code>libssl*.dll</code>), macOS <code>libsolclient.dylib</code>, Linux <code>libsolclient.so</code>.</li>
   <li>검색 순서: <code>--lib</code> / <code>SOLCLIENT_LIB</code> → 설정의 <code>SolclientLibrary</code> → 실행 파일 폴더 → 작업 폴더 → OS 경로.</li>
-  <li>파일 경로 또는 그 폴더(예: <code>lib\win-x64</code>) 지정 가능.</li>
+  <li>파일 경로 또는 해당 폴더(예: <code>lib\win-x64</code>) 지정 가능.</li>
   <li>브로커 없이 체험: <code>--mock</code> (프로세스 내 브로커: <code>DEV/QUEUE</code>, <code>REPLY/DEV/QUEUE</code>, <code>DEMO/TICKER</code>).</li>
 </ul>
 <h3><span class="en">Start options</span><span class="ko">시작 옵션</span></h3>
@@ -200,7 +200,7 @@ solace-client --mock</code></pre>
   <li>The original single-connection format is also read.</li>
 </ul>
 <ul class="ko">
-  <li>파일: <code>connectioninfo.json</code>. 앱(파일 &gt; 설정…) 또는 직접 편집.</li>
+  <li>파일: <code>connectioninfo.json</code>. 앱(파일 &gt; 설정…)에서 편집하거나 파일을 직접 수정.</li>
   <li>검색 순서: <code>--config</code> / <code>SOLACE_CONFIG</code> → 작업 폴더 → 실행 파일 폴더 → 사용자 설정 폴더.</li>
   <li>사용자 설정 폴더: Windows <code>%APPDATA%\solace-client</code>, macOS <code>~/Library/Application Support/solace-client</code>, Linux <code>~/.config/solace-client</code>.</li>
   <li>원본의 단일 접속 형식도 읽음.</li>
@@ -238,9 +238,9 @@ solace-client --mock</code></pre>
   <tr><th>키</th><th>의미</th></tr>
   <tr><td><code>ConnInfoList</code></td><td>프로필: 별칭, 호스트, VPN, 사용자, 비밀번호, 기본 큐, SEMP URL, 응답 큐. 프로필별 <code>TimeKeyVariable</code>, <code>ExcludePatterns</code>.</td></tr>
   <tr><td><code>TimeKeyVariable</code></td><td>타임 키 변수 이름 (<code>${TimeKey}</code> = <code>yyyyMMddHHmmssfffffff</code>).</td></tr>
-  <tr><td><code>ExcludePatterns</code></td><td>정규식 목록. 일치하는 브라우즈 메시지 제외(제외 스위치).</td></tr>
+  <tr><td><code>ExcludePatterns</code></td><td>정규식 목록. 일치하는 브라우즈 메시지 제외(<b>제외</b> 토글로 켜고 끔).</td></tr>
   <tr><td><code>MaxRecords</code></td><td>메모리 로그 / 메모리 유지 구간 건수.</td></tr>
-  <tr><td><code>ReplyTimeoutMs</code>, <code>RequestTimeoutMs</code></td><td>응답 대기 / 요청 대기 시간.</td></tr>
+  <tr><td><code>ReplyTimeoutMs</code>, <code>RequestTimeoutMs</code></td><td>응답 대기(Listen reply) / 요청(Request) 타임아웃.</td></tr>
   <tr><td><code>SolclientLibrary</code></td><td>libsolclient 파일 또는 폴더.</td></tr>
   <tr><td><code>SpoolEnabled</code>, <code>SpoolDir</code>, <code>SpoolMaxMB</code>, <code>SpoolSegmentMB</code>, <code>HotMaxMB</code></td><td>브라우즈 스풀: 사용 여부, 폴더, 디스크 상한, 세그먼트 크기, 메모리 유지 구간.</td></tr>
   <tr><td><code>Collectors</code></td><td>수집 프리셋: <code>Name</code>, <code>Patterns</code>, <code>Output</code>, 선택 <code>Format</code>(<code>jsonl</code>/<code>sqlite</code>), <code>Table</code>.</td></tr>
@@ -273,7 +273,7 @@ solace-client --mock</code></pre>
   <li>Reorder tabs: drag a tab name to a new place (a line marks the drop point), <b>Move left</b> / <b>Move right</b> in the right-click menu, or <kbd>Ctrl+Shift+PgUp</kbd> / <kbd>PgDn</kbd>.</li>
   <li>Right-click a tab: <b>Rename…</b>, <b>Duplicate tab</b>, <b>Move left</b>, <b>Move right</b>, <b>Close tab</b>, <b>Close other tabs</b>, <b>Close all tabs</b>.</li>
   <li><b>Duplicate tab</b>: new tab next to it with the same connection, name, inputs (destinations, editor, receive / browse source) and Exclude / Format JSON options. Logs start empty; receive and browse are not started.</li>
-  <li>Closing tabs that still receive or browse asks first; they close only on <b>OK</b>.</li>
+  <li>Closing tabs that are still receiving or browsing asks for confirmation first; they close only on <b>OK</b>.</li>
   <li>Status bar: library in use, config file, tab count, last message (toast).</li>
 </ul>
 <ul class="ko">
@@ -283,8 +283,8 @@ solace-client --mock</code></pre>
   <li>탭 이름 바꾸기: 이름 더블클릭, <kbd>Enter</kbd> 저장, <kbd>Esc</kbd> 취소, 비우면 프로필 이름.</li>
   <li>탭 순서 변경: 탭 이름을 원하는 위치로 드래그(놓을 위치에 세로선 표시), 오른쪽 클릭 메뉴의 <b>왼쪽으로 이동</b> / <b>오른쪽으로 이동</b>, 또는 <kbd>Ctrl+Shift+PgUp</kbd> / <kbd>PgDn</kbd>.</li>
   <li>탭 오른쪽 클릭: <b>이름 바꾸기…</b>, <b>탭 복제</b>, <b>왼쪽으로 이동</b>, <b>오른쪽으로 이동</b>, <b>탭 닫기</b>, <b>다른 탭 닫기</b>, <b>모든 탭 닫기</b>.</li>
-  <li><b>탭 복제</b>: 같은 접속 정보·이름·입력값(대상, 편집기, 수신 / 브라우즈 소스)과 제외 / JSON 포맷 옵션으로 바로 옆에 새 탭. 로그는 비어 있고 수신·브라우즈는 시작하지 않음.</li>
-  <li>수신 / 브라우즈 중인 탭을 닫으면 먼저 확인. <b>확인</b>을 눌러야 닫힘.</li>
+  <li><b>탭 복제</b>: 같은 접속 정보·이름·입력값(대상, 편집기, 수신 / 브라우즈 소스)과 제외 / JSON 포맷 옵션으로 바로 옆에 새 탭 열기. 로그는 비어 있으며 수신·브라우즈는 시작하지 않음.</li>
+  <li>수신 / 브라우즈 중인 탭을 닫을 때 확인 창 표시. <b>확인</b>을 눌러야 닫힘.</li>
   <li>상태 줄: 사용 중인 라이브러리, 설정 파일, 탭 수, 최근 알림.</li>
 </ul>
 
@@ -298,7 +298,7 @@ solace-client --mock</code></pre>
   <li><b>Start in</b>: Send / Receive or Browse.</li>
 </ul>
 <ul class="ko">
-  <li>입력하면 별칭·호스트·VPN·큐·사용자로 프로필 필터(단어 모두 일치).</li>
+  <li>입력하면 별칭·호스트·VPN·큐·사용자로 프로필 필터(입력한 모든 단어가 일치해야 함).</li>
   <li><kbd>↑</kbd>/<kbd>↓</kbd> 이동, <kbd>Enter</kbd> 프로필 불러오기, 한 번 더 <kbd>Enter</kbd> 연결. 더블클릭 연결.</li>
   <li>입력칸을 고쳐 임시 설정으로 연결 가능. <b>프로필 저장</b>: <code>connectioninfo.json</code>에 기록.</li>
   <li><b>시작 모드</b>: 송신 / 수신 또는 브라우즈.</li>
@@ -332,10 +332,10 @@ solace-client --mock</code></pre>
 
 <h3 id="browse"><span class="en">Browse: list</span><span class="ko">브라우즈: 목록</span></h3>
 <figure class="en"><img src="img/en/browse-list.png" alt="Browse list"><figcaption>Browsing IT/QUEUE (1,000 messages), newest selected, detail pane below.</figcaption></figure>
-<figure class="ko"><img src="img/ko/browse-list.png" alt="브라우즈 목록"><figcaption>IT/QUEUE(1,000건) 브라우즈, 최신 메시지 선택, 아래 상세 창.</figcaption></figure>
+<figure class="ko"><img src="img/ko/browse-list.png" alt="브라우즈 목록"><figcaption>IT/QUEUE(1,000건) 브라우즈, 최신 메시지 선택, 아래에 상세 창 표시.</figcaption></figure>
 <ul class="en">
   <li>Non-destructive: messages stay on the queue.</li>
-  <li><b>Pause</b> / <b>Resume</b> stop the broker flow (no memory build-up). <b>Stop</b> ends the run.</li>
+  <li><b>Pause</b> stops the broker flow (no memory build-up); <b>Resume</b> restarts it. <b>Stop</b> ends the run.</li>
   <li><b>Exclude (n)</b>: drop messages matching <code>ExcludePatterns</code>.</li>
   <li><b>Format JSON</b>: store formatted JSON (flagged); off = raw, formatted only in the detail pane.</li>
   <li><b>Keep spool</b>: keep the run's spool in <code>spool/kept/</code> after it ends.</li>
@@ -346,10 +346,10 @@ solace-client --mock</code></pre>
   <li>비파괴: 메시지는 큐에 그대로 남음.</li>
   <li><b>일시 정지</b> / <b>재개</b>: 브로커 플로우 정지(메모리 누적 없음). <b>중지</b>: 실행 종료.</li>
   <li><b>제외 (n)</b>: <code>ExcludePatterns</code> 일치 메시지 버림.</li>
-  <li><b>JSON 포맷</b>: 포맷된 JSON 저장(표시). 끄면 원문 저장, 상세 창에서만 포맷.</li>
+  <li><b>JSON 포맷</b>: 포맷된 JSON으로 저장(FORMATTED 플래그 기록). 끄면 원문 저장, 상세 창에서만 포맷.</li>
   <li><b>스풀 보관</b>: 실행 종료 후 스풀을 <code>spool/kept/</code>에 보관.</li>
   <li>카운터: 수신 / 제외. 로그 요약: 건수, 메모리 유지 구간, 스풀 크기.</li>
-  <li>상세 창은 백그라운드에서 읽고 처음 256 KB만 그림(<b>모두 보기</b>로 전체).</li>
+  <li>상세 창은 백그라운드에서 읽고 처음 256 KB만 표시(<b>모두 보기</b>로 전체 표시).</li>
 </ul>
 
 <h3 id="stream"><span class="en">Browse: stream</span><span class="ko">브라우즈: 스트림</span></h3>
@@ -359,15 +359,15 @@ solace-client --mock</code></pre>
   <li><b>List | Stream</b> switch in the search bar (remembered).</li>
   <li>Per message: header (time, kind, ID, destination, size, <b>Copy</b>) + first 20 lines.</li>
   <li><b>▼ N more lines</b> expands, <b>▲ Collapse</b> folds.</li>
-  <li>Bodies as stored; lines cut at 1,000 characters (horizontal scroll).</li>
+  <li>Bodies as stored; lines truncated at 1,000 characters (horizontal scroll).</li>
   <li>Only visible lines are read and drawn; fast with large spools.</li>
 </ul>
 <ul class="ko">
   <li>검색 줄의 <b>목록 | 스트림</b> 전환(선택 유지).</li>
-  <li>메시지마다 머리 줄(시간, 종류, ID, 대상, 크기, <b>복사</b>) + 앞 20줄.</li>
+  <li>메시지마다 헤더 줄(시간, 종류, ID, 대상, 크기 및 <b>복사</b> 버튼) + 앞 20줄.</li>
   <li><b>▼ N줄 더 보기</b>로 펼치고 <b>▲ 접기</b>로 접음.</li>
   <li>본문은 저장된 그대로. 1,000자 넘는 줄은 잘림(가로 스크롤).</li>
-  <li>보이는 줄만 읽고 그려서 큰 스풀에서도 빠름.</li>
+  <li>화면에 보이는 줄만 읽어 표시하므로 큰 스풀에서도 빠름.</li>
 </ul>
 
 <h3 id="search"><span class="en">Search</span><span class="ko">검색</span></h3>
@@ -383,7 +383,7 @@ solace-client --mock</code></pre>
   <li><kbd>Ctrl+F</kbd> 검색창 이동, <kbd>Enter</kbd> 다음, <kbd>Shift+Enter</kbd> 이전, ◀ ▶ 버튼.</li>
   <li>ASCII 대소문자 무시. 한글은 입력 그대로 일치.</li>
   <li>백그라운드에서 메모리와 스풀 파일 검색(진행률 표시). 새 메시지는 도착할 때 검사.</li>
-  <li><b>일치 항목만</b>: 일치 메시지만 표시. <b>자동 스크롤</b>: 새 메시지 따라감, 위로 스크롤하면 꺼짐.</li>
+  <li><b>일치 항목만</b>: 일치 메시지만 표시. <b>자동 스크롤</b>: 새 메시지 수신 시 하단으로 스크롤, 위로 스크롤하면 꺼짐.</li>
 </ul>
 
 <h3 id="topics"><span class="en">Topic monitor</span><span class="ko">토픽 모니터</span></h3>
@@ -392,13 +392,13 @@ solace-client --mock</code></pre>
 <ul class="en">
   <li>Browse source <b>Topic</b>: direct subscriptions, comma separated, wildcards <code>*</code> (one level / prefix) and <code>&gt;</code> (rest).</li>
   <li>Shows only messages published while subscribed.</li>
-  <li><b>Pause</b> unsubscribes: messages published meanwhile are not received.</li>
+  <li><b>Pause</b> unsubscribes: messages published while paused are not received.</li>
   <li>Start option: <code>--topics "orders/&gt;, alerts/*"</code>.</li>
 </ul>
 <ul class="ko">
   <li>브라우즈 소스 <b>토픽</b>: 다이렉트 구독, 쉼표 구분, 와일드카드 <code>*</code>(한 레벨 / 접두어), <code>&gt;</code>(나머지).</li>
   <li>구독 중에 발행된 메시지만 표시.</li>
-  <li><b>일시 정지</b>는 구독 해제: 그동안 발행된 메시지는 받지 않음.</li>
+  <li><b>일시 정지</b>하면 구독 해제: 그동안 발행된 메시지는 받지 않음.</li>
   <li>시작 옵션: <code>--topics "orders/&gt;, alerts/*"</code>.</li>
 </ul>
 
@@ -407,9 +407,9 @@ solace-client --mock</code></pre>
 <figure class="ko"><img src="img/ko/collect.png" alt="수집 필터"><figcaption>프리셋 "bulk-orders" 실행 중: 100건 일치, SQLite에 100건 기록.</figcaption></figure>
 <ul class="en">
   <li><b>Collect…</b> in the Browse toolbar: load a preset or enter patterns + output file.</li>
-  <li>Patterns: regex, one per line, any match. Applied after Exclude, on the body as received.</li>
+  <li>Patterns: regex, one per line; matches if any pattern matches. Applied after Exclude, on the body as received.</li>
   <li>Stored body = what the log shows (formatted when Format JSON is on).</li>
-  <li>Output: <code>.db</code> / <code>.sqlite</code> / <code>.sqlite3</code> = SQLite (table <code>messages</code> by default), else JSON Lines. Appended across runs.</li>
+  <li>Output: <code>.db</code> / <code>.sqlite</code> / <code>.sqlite3</code> = SQLite (table <code>messages</code> by default), otherwise JSON Lines. Appended across runs.</li>
   <li><b>Start collecting</b>, <b>Apply (replace)</b>, <b>Stop collecting</b>, <b>Save preset</b> (to <code>Collectors</code>).</li>
   <li>Toolbar shows matched / written per collector; errors in the tooltip.</li>
   <li>SQLite WAL is checkpointed after each batch: the <code>.db</code> file alone is complete.</li>
@@ -417,12 +417,12 @@ solace-client --mock</code></pre>
 </ul>
 <ul class="ko">
   <li>브라우즈 툴바 <b>수집…</b>: 프리셋 불러오기 또는 패턴 + 출력 파일 입력.</li>
-  <li>패턴: 정규식, 한 줄에 하나, 하나라도 일치. 제외 다음에, 받은 원문 본문에 적용.</li>
+  <li>패턴: 정규식, 한 줄에 하나, 하나라도 일치하면 수집. 제외 필터 적용 후, 수신한 원문 본문을 대상으로 검사.</li>
   <li>저장 본문 = 로그에 보이는 내용(JSON 포맷이 켜져 있으면 포맷된 본문).</li>
   <li>출력: <code>.db</code> / <code>.sqlite</code> / <code>.sqlite3</code> = SQLite(기본 테이블 <code>messages</code>), 그 외 JSON Lines. 실행마다 이어서 추가.</li>
   <li><b>수집 시작</b>, <b>적용 (교체)</b>, <b>수집 중지</b>, <b>프리셋 저장</b>(<code>Collectors</code>에 기록).</li>
-  <li>툴바에 수집기별 일치 / 기록 건수, 오류는 툴팁.</li>
-  <li>SQLite WAL은 배치마다 반영: <code>.db</code> 파일 하나로 완결.</li>
+  <li>툴바에 수집기별 일치 / 기록 건수 표시, 오류 내용은 툴팁으로 확인.</li>
+  <li>SQLite WAL은 배치마다 반영: <code>.db</code> 파일 하나만 복사해도 완전함.</li>
   <li>본문은 암호화 없이 저장.</li>
 </ul>
 
@@ -439,8 +439,8 @@ solace-client --mock</code></pre>
 <ul class="ko">
   <li>큐 입력칸 옆 <b>…</b>로 열기. <code>SEMPHostName</code> 필요.</li>
   <li>목록: SEMP v2 페이지 요청 1회. 이름 필터, 더블클릭으로 선택.</li>
-  <li>필터: 일반 글자 = 이름에 포함, <code>*</code>(아무 글자들)·<code>?</code>(한 글자) = 이름 전체와 비교. 예: <code>DEV/*</code>, <code>*/QUEUE</code>. 대소문자 무시. <code>queues --filter</code>도 동일.</li>
-  <li><b>컨슈머 수 조회</b>: 목록에 보이는 큐만 바인딩된 컨슈머(활성 + 대기)와 브라우저 수 조회.</li>
+  <li>필터: 일반 글자 = 이름에 포함, <code>*</code>(임의의 여러 글자)·<code>?</code>(한 글자) = 이름 전체와 비교. 예: <code>DEV/*</code>, <code>*/QUEUE</code>. 대소문자 무시. <code>queues --filter</code>도 동일.</li>
+  <li><b>컨슈머 수 조회</b>: 목록에 표시된 큐에 대해서만 바인딩된 컨슈머(활성 + 대기)와 브라우저 수를 조회.</li>
   <li>큐마다 SEMP 요청 1건: 운영 브로커에서는 필터로 대상을 좁힐 것.</li>
 </ul>
 
@@ -455,7 +455,7 @@ solace-client --mock</code></pre>
   <li><b>General</b>: global time key and exclude, max records, timeouts, solClient library, spool.</li>
   <li><b>Collectors</b>: collector presets.</li>
   <li>Validation before saving (duplicate / empty aliases, regex, collector output and format).</li>
-  <li>Open tabs whose profile changed: <b>OK</b> reconnects them with the new settings (logs and collectors reset); deleted profiles close their tabs. <b>Cancel</b> does not save.</li>
+  <li>Open tabs whose profile changed: <b>OK</b> reconnects them with the new settings (logs and collectors reset); tabs for deleted profiles are closed. <b>Cancel</b> does not save.</li>
   <li>General and spool options apply to tabs opened after saving.</li>
 </ul>
 <ul class="ko">
@@ -464,7 +464,7 @@ solace-client --mock</code></pre>
   <li><b>일반</b>: 전역 타임 키·제외 패턴, 최대 레코드 수, 타임아웃, solClient 라이브러리, 스풀.</li>
   <li><b>수집기</b>: 수집 프리셋.</li>
   <li>저장 전 검증(별칭 중복 / 빈 값, 정규식, 수집 출력·형식).</li>
-  <li>프로필이 바뀐 열린 탭: <b>확인</b> = 새 설정으로 재연결(로그·수집 초기화), 삭제된 프로필의 탭은 닫힘. <b>취소</b> = 저장 안 함.</li>
+  <li>프로필이 바뀐 열린 탭: <b>확인</b> = 새 설정으로 재연결(로그·수집기 초기화), 삭제된 프로필의 탭은 닫힘. <b>취소</b> = 저장 안 함.</li>
   <li>일반·스풀 옵션은 저장 뒤 새로 여는 탭부터 적용.</li>
 </ul>
 
@@ -481,8 +481,8 @@ solace-client --mock</code></pre>
 <ul class="ko">
   <li><b>UI 글꼴</b>: 메뉴, 버튼, 레이블. <b>메시지 글꼴</b>: 목록, 상세, 편집기.</li>
   <li>설치된 글꼴에서 선택(검색, 한글 이름 표시), 크기 8–32 pt.</li>
-  <li>메시지 글꼴 목록은 고정폭 글꼴만. <b>모든 글꼴 표시</b>로 전체.</li>
-  <li>즉시 미리 보기. <b>확인</b> 유지, <b>취소</b> / 닫기 원래대로, <b>기본값으로</b> = 내장 글꼴.</li>
+  <li>메시지 글꼴 목록은 고정폭 글꼴만 표시. <b>모든 글꼴 표시</b> 체크 시 전체 목록 표시.</li>
+  <li>즉시 미리 보기. <b>확인</b> = 유지, <b>취소</b> / 닫기 = 원래대로, <b>기본값으로</b> = 내장 글꼴.</li>
   <li>없는 글자는 내장 글꼴 → 시스템 CJK 글꼴 순으로 대체.</li>
 </ul>
 
@@ -538,7 +538,7 @@ solace-client --mock</code></pre>
 <ul class="ko">
   <li>접속 정보: 프로필(<code>-a</code>), 명령줄 옵션, 또는 둘 다(옵션이 우선).</li>
   <li><code>--host</code>/<code>SOLACE_HOST</code>, <code>--vpn</code>/<code>SOLACE_VPN</code>, <code>-u</code>/<code>SOLACE_USER</code>, <code>--password-stdin</code> 또는 <code>SOLACE_PASSWORD</code>, <code>--semp-host</code>/<code>SOLACE_SEMP_HOST</code>.</li>
-  <li><code>--password</code>는 피할 것: 같은 머신의 다른 사용자가 프로세스 목록에서 볼 수 있음.</li>
+  <li><code>--password</code>는 피할 것: 같은 시스템의 다른 사용자가 프로세스 목록에서 볼 수 있음.</li>
   <li>원본 문법 호환: <code>solace-cli -a Dev -f template.json A B</code> (= <code>send</code>).</li>
   <li>전송 실패 시 종료 코드 1.</li>
 </ul>
@@ -568,7 +568,7 @@ solace-client --mock</code></pre>
 <figure><img src="img/cli/queues.png" alt="solace-cli queues --consumers"><figcaption><span class="en">CONSUMERS = bound consumer flows (active + standby), BROWSERS = browser flows, <code>?</code> = count failed.</span><span class="ko">CONSUMERS = 바인딩된 컨슈머 플로우(활성 + 대기), BROWSERS = 브라우저 플로우, <code>?</code> = 조회 실패.</span></figcaption></figure>
 
 <h3><span class="en">Send (dry run) and request</span><span class="ko">전송(드라이 런)과 요청</span></h3>
-<figure><img src="img/cli/send-dry-run.png" alt="solace-cli send --dry-run"><figcaption><span class="en">Template <code>{"Message": [...]}</code>; <code>${1}</code> = first argument, <code>$[1,2,3]</code> = random digit. Without <code>-y</code> each message asks: Enter send, k skip, a all, q quit.</span><span class="ko">템플릿 <code>{"Message": [...]}</code>. <code>${1}</code> = 첫 인자, <code>$[1,2,3]</code> = 무작위 숫자. <code>-y</code> 없으면 메시지마다 확인: Enter 전송, k 건너뜀, a 모두, q 종료.</span></figcaption></figure>
+<figure><img src="img/cli/send-dry-run.png" alt="solace-cli send --dry-run"><figcaption><span class="en">Template <code>{"Message": [...]}</code>; <code>${1}</code> = first argument, <code>$[1,2,3]</code> = random digit. Without <code>-y</code> each message asks: Enter send, k skip, a all, q quit.</span><span class="ko">템플릿 <code>{"Message": [...]}</code>. <code>${1}</code> = 첫 인자, <code>$[1,2,3]</code> = 무작위 숫자. <code>-y</code> 없으면 메시지마다 확인: Enter 전송, k 건너뛰기, a 모두 전송, q 종료.</span></figcaption></figure>
 <figure><img src="img/cli/request.png" alt="solace-cli request"></figure>
 
 <h3><span class="en">Browse and receive</span><span class="ko">브라우즈와 수신</span></h3>
@@ -593,12 +593,12 @@ solace-client --mock</code></pre>
   <tr><td>로그(<code>SOLACE_LOG=debug</code>)</td><td><code>%LOCALAPPDATA%\solace-client\logs</code></td><td><code>~/.local/share/solace-client/logs</code></td><td><code>~/Library/Application Support/solace-client/logs</code></td></tr>
 </table>
 <ul class="en">
-  <li>Spool: one folder per browse run, deleted when the run ends unless <b>Keep spool</b> (<code>spool/kept/</code>); leftovers of crashes are removed after 24 h.</li>
+  <li>Spool: one folder per browse run, deleted when the run ends unless <b>Keep spool</b> is enabled (moved to <code>spool/kept/</code>); leftovers of crashes are removed after 24 h.</li>
   <li>Spool and collector files store message bodies unencrypted. Disable the spool (<code>SpoolEnabled: false</code>) for sensitive data.</li>
   <li>App state (theme, language, fonts, view choices): saved per user by the app, not in <code>connectioninfo.json</code>.</li>
 </ul>
 <ul class="ko">
-  <li>스풀: 브라우즈 실행마다 폴더 1개, 실행이 끝나면 삭제(<b>스풀 보관</b> 시 <code>spool/kept/</code>). 비정상 종료로 남은 폴더는 24시간 뒤 정리.</li>
+  <li>스풀: 브라우즈 실행마다 폴더 1개, 실행이 끝나면 삭제(<b>스풀 보관</b> 시 <code>spool/kept/</code>로 이동). 비정상 종료로 남은 폴더는 24시간 뒤 정리.</li>
   <li>스풀과 수집 파일은 본문을 암호화 없이 저장. 민감한 데이터는 스풀 끄기(<code>SpoolEnabled: false</code>).</li>
   <li>앱 상태(테마, 언어, 글꼴, 보기 선택): 앱이 사용자별로 저장, <code>connectioninfo.json</code>에는 없음.</li>
 </ul>
