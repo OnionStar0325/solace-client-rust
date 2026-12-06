@@ -113,7 +113,7 @@ impl NewTabDialog {
                 resp.request_focus();
             }
         });
-        egui::Frame::new().stroke(egui::Stroke::new(1.0, p.border)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
+        egui::Frame::new().stroke(egui::Stroke::new(1.0_f32, p.border)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("new-tab-profiles").max_height(140.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.set_width(theme::FIELD_W + 160.0);
                 if hits.is_empty() {
@@ -127,7 +127,7 @@ impl NewTabDialog {
                     }
                     let resp = ui.selectable_label(idx == self.profile && self.loaded, text);
                     if pos == self.highlight {
-                        ui.painter().rect_stroke(resp.rect, 2.0, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+                        ui.painter().rect_stroke(resp.rect, 2.0, egui::Stroke::new(1.0_f32, p.accent), egui::StrokeKind::Inside);
                         if moved {
                             resp.scroll_to_me(None);
                         }

@@ -13,9 +13,9 @@ members = [
 [workspace.package]
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.87"
 license = "MIT"
-repository = "https://github.com/OnionStar0325/SolaceClient"
+repository = "https://github.com/OnionStar0325/solace-client-rust"
 
 [workspace.dependencies]
 solace-core = { path = "crates/solace-core" }

@@ -14,7 +14,8 @@
 > 운영 환경에 쓰기 전에 직접 검토·시험하십시오.
 > *AI-generated software: this Rust conversion (code, tests, manual) was generated with AI. Review and test before production use.*
 
-- 사용 설명서 (영문/한글, 스크린샷, PDF 출력): [docs/manual/index.html](docs/manual/index.html)
+- 사용 설명서 (영문/한글, 스크린샷, PDF 출력): **https://onionstar0325.github.io/solace-client-rust/manual/**
+  (한글: [?lang=ko](https://onionstar0325.github.io/solace-client-rust/manual/?lang=ko), 영문: [?lang=en](https://onionstar0325.github.io/solace-client-rust/manual/?lang=en), 원본: [docs/manual/index.html](docs/manual/index.html))
 - 라이선스: [MIT](LICENSE)
 
 ## 구조
@@ -41,7 +42,7 @@ assets/                     앱 아이콘 (원본 SolaceClient 의 icon.ico, MIT
 
 ## 빌드
 
-Rust 1.82 이상.
+Rust 1.87 이상.
 
 ```shell
 cargo build --release

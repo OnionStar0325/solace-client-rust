@@ -205,7 +205,7 @@ fn font_column(
     let rows: Vec<&SystemFont> =
         catalog.iter().filter(|f| (!monospace_only || f.monospace) && f.matches(&needle)).collect();
     let row_h = ui.text_style_height(&TextStyle::Body) + 4.0;
-    egui::Frame::new().stroke(egui::Stroke::new(1.0, p.border)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
+    egui::Frame::new().stroke(egui::Stroke::new(1.0_f32, p.border)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt(("font-list", id)).max_height(240.0).auto_shrink([false, false]).show_rows(
             ui,
             row_h,

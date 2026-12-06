@@ -571,7 +571,7 @@ impl SolaceApp {
                 let dragged = self.dragging == Some(i);
                 let frame = egui::Frame::new()
                     .fill(if dragged { p.accent.gamma_multiply(0.25) } else if selected { p.bg } else { p.surface })
-                    .stroke(egui::Stroke::new(1.0, if selected { p.accent } else { p.border }))
+                    .stroke(egui::Stroke::new(1.0_f32, if selected { p.accent } else { p.border }))
                     .inner_margin(egui::Margin::symmetric(8, 3));
                 // Whole tab (padding, dot) draggable / clickable: an area from
                 // the last frame, registered first so the title and the close
@@ -633,7 +633,7 @@ impl SolaceApp {
                 // Insertion marker: before the tab `to` (or after the last one).
                 let x = if to < rects.len() { rects[to].left() - 2.0 } else { rects[rects.len() - 1].right() + 2.0 };
                 let row = rects[to.min(rects.len() - 1)];
-                ui.painter().vline(x, row.y_range(), egui::Stroke::new(3.0, p.accent));
+                ui.painter().vline(x, row.y_range(), egui::Stroke::new(3.0_f32, p.accent));
             }
             if !ui.ctx().input(|i| i.pointer.any_down()) {
                 self.dragging = None;

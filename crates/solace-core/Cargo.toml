@@ -4,6 +4,8 @@ description = "Pure domain logic: configuration, templates, aliases, history, co
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 
 [dependencies]
 aho-corasick.workspace = true

@@ -76,7 +76,7 @@
 </head>
 <body>
 <header class="bar">
-  <img src="../../assets/icon-256.png" alt="">
+  <img src="img/icon-256.png" alt="">
   <span class="title"><span class="en">Solace Client — User Manual</span><span class="ko">Solace Client — 사용 설명서</span></span>
   <button id="lang-en" type="button" onclick="setLang('en')">English</button>
   <button id="lang-ko" type="button" onclick="setLang('ko')">한국어</button>
@@ -129,11 +129,11 @@
   </ul>
 </div>
 <ul class="en">
-  <li>License: MIT (<a href="../../LICENSE">LICENSE</a>).</li>
+  <li>License: MIT (<a href="https://github.com/OnionStar0325/solace-client-rust/blob/main/LICENSE">LICENSE</a>).</li>
   <li>App icon: taken from the original project, MIT (<code>assets/LICENSE-icon.txt</code>).</li>
 </ul>
 <ul class="ko">
-  <li>라이선스: MIT (<a href="../../LICENSE">LICENSE</a>).</li>
+  <li>라이선스: MIT (<a href="https://github.com/OnionStar0325/solace-client-rust/blob/main/LICENSE">LICENSE</a>).</li>
   <li>앱 아이콘: 원본 프로젝트의 아이콘, MIT (<code>assets/LICENSE-icon.txt</code>).</li>
 </ul>
 
@@ -161,8 +161,8 @@
 <!-- ============================================================ -->
 <h2 id="install"><span class="en">Install &amp; run</span><span class="ko">설치 및 실행</span></h2>
 <h3><span class="en">Build</span><span class="ko">빌드</span></h3>
-<ul class="en"><li>Rust 1.82 or later.</li><li>Linux runtime: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, a CJK font for Korean.</li></ul>
-<ul class="ko"><li>Rust 1.82 이상.</li><li>Linux 실행: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, 한글 표시용 CJK 글꼴.</li></ul>
+<ul class="en"><li>Rust 1.87 or later.</li><li>Linux runtime: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, a CJK font for Korean.</li></ul>
+<ul class="ko"><li>Rust 1.87 이상.</li><li>Linux 실행: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, 한글 표시용 CJK 글꼴.</li></ul>
 <pre><code>cargo build --release
 # target/release/solace-client(.exe)   desktop app
 # target/release/solace-cli(.exe)      CLI
@@ -606,13 +606,13 @@ solace-client --mock</code></pre>
 <!-- ============================================================ -->
 <h2 id="license"><span class="en">License</span><span class="ko">라이선스</span></h2>
 <ul class="en">
-  <li>MIT License — see <a href="../../LICENSE">LICENSE</a>.</li>
+  <li>MIT License — see <a href="https://github.com/OnionStar0325/solace-client-rust/blob/main/LICENSE">LICENSE</a>.</li>
   <li>Original project: <a href="https://github.com/OnionStar0325/SolaceClient">OnionStar0325/SolaceClient</a> (MIT). App icon from it (<code>assets/LICENSE-icon.txt</code>).</li>
   <li>Solace C API (<code>libsolclient</code>) is not included; it is distributed by Solace under its own license.</li>
   <li>This Rust conversion is AI-generated. See <a href="#notice">Notice</a>.</li>
 </ul>
 <ul class="ko">
-  <li>MIT 라이선스 — <a href="../../LICENSE">LICENSE</a> 참고.</li>
+  <li>MIT 라이선스 — <a href="https://github.com/OnionStar0325/solace-client-rust/blob/main/LICENSE">LICENSE</a> 참고.</li>
   <li>원본 프로젝트: <a href="https://github.com/OnionStar0325/SolaceClient">OnionStar0325/SolaceClient</a> (MIT). 앱 아이콘은 원본에서 가져옴(<code>assets/LICENSE-icon.txt</code>).</li>
   <li>Solace C API(<code>libsolclient</code>)는 포함하지 않음. Solace가 자체 라이선스로 배포.</li>
   <li>이 Rust 변환 버전은 AI로 생성됨. <a href="#notice">공지</a> 참고.</li>

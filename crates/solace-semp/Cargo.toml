@@ -4,6 +4,8 @@ description = "SEMP v2 monitor client (queue listing)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true

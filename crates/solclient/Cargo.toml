@@ -4,6 +4,8 @@ description = "Minimal safe wrapper over the Solace C API (libsolclient), loaded
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 
 [dependencies]
 libloading.workspace = true
