@@ -173,6 +173,67 @@ impl SearchQuery {
     }
 }
 
+/// Name filter of the queue lists (GUI picker, `queues --filter`).
+///
+/// * no wildcard: case-insensitive substring (`dev` matches `DEV/QUEUE`);
+/// * `*` (any characters) / `?` (one character): case-insensitive match of
+///   the whole name (`dev/*` matches `DEV/QUEUE`, not `REPLY/DEV/QUEUE`).
+#[derive(Debug, Clone, Default)]
+pub struct NameFilter {
+    pattern: Vec<char>,
+    glob: bool,
+}
+
+impl NameFilter {
+    pub fn new(pattern: &str) -> Self {
+        let pattern = pattern.trim().to_lowercase();
+        Self { glob: pattern.contains(['*', '?']), pattern: pattern.chars().collect() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pattern.is_empty()
+    }
+
+    pub fn matches(&self, name: &str) -> bool {
+        if self.pattern.is_empty() {
+            return true;
+        }
+        let name: Vec<char> = name.to_lowercase().chars().collect();
+        if self.glob {
+            glob_match(&self.pattern, &name)
+        } else {
+            name.windows(self.pattern.len()).any(|w| w == self.pattern.as_slice())
+        }
+    }
+}
+
+/// Wildcard match with backtracking on the last `*` (linear in practice).
+fn glob_match(pattern: &[char], text: &[char]) -> bool {
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some('*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some(&c) if c == '?' || c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((sp, st)) => {
+                    p = sp + 1;
+                    t = st + 1;
+                    star = Some((sp, st + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|&c| c == '*')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +286,21 @@ mod tests {
         }
         // Candidate anchor near the haystack start must not underflow.
         assert!(!SearchQuery::new("xx: 1,").matches(b": 1,"));
+    }
+    #[test]
+    fn name_filter_substring_and_wildcards() {
+        let names = ["DEV/QUEUE", "REPLY/DEV/QUEUE", "IT/QUEUE", "orders/kr/new", "orders/us/new"];
+        let hits = |p: &str| names.iter().filter(|n| NameFilter::new(p).matches(n)).copied().collect::<Vec<_>>();
+        assert_eq!(hits("dev"), ["DEV/QUEUE", "REPLY/DEV/QUEUE"], "no wildcard: substring");
+        assert_eq!(hits("dev/*"), ["DEV/QUEUE"], "wildcard: whole name");
+        assert_eq!(hits("*dev*"), ["DEV/QUEUE", "REPLY/DEV/QUEUE"]);
+        assert_eq!(hits("*/QUEUE"), ["DEV/QUEUE", "REPLY/DEV/QUEUE", "IT/QUEUE"]);
+        assert_eq!(hits("orders/??/new"), ["orders/kr/new", "orders/us/new"]);
+        assert_eq!(hits("orders/*/new"), ["orders/kr/new", "orders/us/new"]);
+        assert_eq!(hits("i?/queue"), ["IT/QUEUE"]);
+        assert_eq!(hits("*").len(), 5);
+        assert_eq!(hits("").len(), 5);
+        assert!(hits("dev/?").is_empty());
+        assert!(NameFilter::new("주문*").matches("주문/큐"));
     }
 }

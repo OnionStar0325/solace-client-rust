@@ -55,6 +55,10 @@ pub struct SolaceApp {
     pending_save: Option<PendingSave>,
     pending_close: Option<PendingClose>,
     renaming: Option<Renaming>,
+    /// Index of the tab being dragged in the tab strip.
+    dragging: Option<usize>,
+    /// Tab rectangles of the last frame (drop targets).
+    tab_rects: Vec<egui::Rect>,
     /// Screenshot helper: close all tabs once one receives or browses.
     debug_close: bool,
 }
@@ -80,6 +84,10 @@ enum TabAct {
     CommitRename,
     CancelRename,
     Close(Vec<u64>),
+    /// Move the tab at `from` so it ends up at index `to`.
+    Move { from: usize, to: usize },
+    /// Duplicate the tab at this index (opened right after it).
+    Duplicate(usize),
 }
 
 struct PendingSave {
@@ -129,6 +137,8 @@ impl SolaceApp {
             pending_save: None,
             pending_close: None,
             renaming: None,
+            dragging: None,
+            tab_rects: Vec::new(),
             debug_close: false,
             options,
         };
@@ -447,14 +457,23 @@ impl SolaceApp {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let (new, close, find, next) = ctx.input_mut(|i| {
+        let move_mods = Modifiers::COMMAND | Modifiers::SHIFT;
+        let (new, close, find, next, move_left, move_right) = ctx.input_mut(|i| {
             (
                 i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::T)),
                 i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::W)),
                 i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::F)),
                 i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)),
+                i.consume_shortcut(&KeyboardShortcut::new(move_mods, Key::PageUp)),
+                i.consume_shortcut(&KeyboardShortcut::new(move_mods, Key::PageDown)),
             )
         });
+        if move_left && self.active > 0 {
+            self.active = move_tab(&mut self.tabs, self.active, self.active, self.active - 1);
+        }
+        if move_right && self.active + 1 < self.tabs.len() {
+            self.active = move_tab(&mut self.tabs, self.active, self.active, self.active + 1);
+        }
         if new {
             self.new_tab.open(&self.config);
         }
@@ -540,20 +559,32 @@ impl SolaceApp {
     fn tab_strip(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui);
         let ids: Vec<u64> = self.tabs.iter().map(|t| t.id()).collect();
+        let count = ids.len();
         let mut acts = Vec::new();
+        let mut rects: Vec<egui::Rect> = Vec::with_capacity(count);
+        let mut drag_started = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (i, tab) in self.tabs.iter().enumerate() {
                 let id = tab.id();
                 let selected = i == self.active;
+                let dragged = self.dragging == Some(i);
                 let frame = egui::Frame::new()
-                    .fill(if selected { p.bg } else { p.surface })
+                    .fill(if dragged { p.accent.gamma_multiply(0.25) } else if selected { p.bg } else { p.surface })
                     .stroke(egui::Stroke::new(1.0, if selected { p.accent } else { p.border }))
                     .inner_margin(egui::Margin::symmetric(8, 3));
-                frame.show(ui, |ui| {
+                // Whole tab (padding, dot) draggable / clickable: an area from
+                // the last frame, registered first so the title and the close
+                // button keep their own clicks.
+                if let Some(rect) = self.tab_rects.get(i).copied() {
+                    let bg = ui.interact(rect, egui::Id::new(("tab-bg", id)), egui::Sense::click_and_drag());
+                    tab_response(&bg, i, id, count, &ids, &mut acts, &mut drag_started);
+                }
+                let shown = frame.show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(RichText::new("●").color(theme::conn_color(p, &tab.state)));
+                        // Plain (not selectable) so a drag here moves the tab.
+                        ui.add(egui::Label::new(RichText::new("●").color(theme::conn_color(p, &tab.state))).selectable(false));
                         match &mut self.renaming {
                             Some(r) if r.id == id => {
                                 let resp = ui.add(
@@ -572,50 +603,54 @@ impl SolaceApp {
                             }
                             _ => {
                                 let title = RichText::new(tab.title()).color(if selected { p.text } else { p.text_dim });
+                                // Not selectable: dragging the name moves the tab
+                                // instead of selecting its text.
                                 let resp = ui
-                                    .add(egui::Label::new(title).sense(egui::Sense::click()))
+                                    .add(egui::Label::new(title).selectable(false).sense(egui::Sense::click_and_drag()))
                                     .on_hover_text(tr!("tabs.hover"));
-                                if resp.clicked() {
-                                    acts.push(TabAct::Select(i));
-                                }
-                                if resp.double_clicked() {
-                                    acts.push(TabAct::Rename(id));
-                                }
-                                resp.context_menu(|ui| {
-                                    if ui.button(tr!("tabs.rename")).clicked() {
-                                        acts.push(TabAct::Rename(id));
-                                        ui.close_menu();
-                                    }
-                                    ui.separator();
-                                    if ui.button(tr!("app.close_tab")).clicked() {
-                                        acts.push(TabAct::Close(vec![id]));
-                                        ui.close_menu();
-                                    }
-                                    let others: Vec<u64> = ids.iter().copied().filter(|&o| o != id).collect();
-                                    if ui.add_enabled(!others.is_empty(), egui::Button::new(tr!("tabs.close_others"))).clicked() {
-                                        acts.push(TabAct::Close(others));
-                                        ui.close_menu();
-                                    }
-                                    if ui.button(tr!("tabs.close_all")).clicked() {
-                                        acts.push(TabAct::Close(ids.clone()));
-                                        ui.close_menu();
-                                    }
-                                });
+                                tab_response(&resp, i, id, count, &ids, &mut acts, &mut drag_started);
                             }
                         }
-                        if ui.add(egui::Button::new(RichText::new("×").color(p.text_dim)).frame(false)).on_hover_text(tr!("app.close_tab")).clicked() {
+                        if close_button(ui, p).on_hover_text(tr!("app.close_tab")).clicked() {
                             acts.push(TabAct::Close(vec![id]));
                         }
                     });
                 });
+                rects.push(shown.response.rect);
             }
             if ui.button("+").on_hover_text(tr!("app.new_tab")).clicked() {
                 self.new_tab.open(&self.config);
             }
         });
+        self.tab_rects = rects.clone();
+        if let Some(i) = drag_started {
+            self.dragging = Some(i);
+        }
+        if let Some(from) = self.dragging.filter(|&f| f < rects.len()) {
+            let pointer = ui.ctx().pointer_latest_pos();
+            let target = pointer.and_then(|pos| drop_index(&rects, pos));
+            if let Some(to) = target {
+                // Insertion marker: before the tab `to` (or after the last one).
+                let x = if to < rects.len() { rects[to].left() - 2.0 } else { rects[rects.len() - 1].right() + 2.0 };
+                let row = rects[to.min(rects.len() - 1)];
+                ui.painter().vline(x, row.y_range(), egui::Stroke::new(3.0, p.accent));
+            }
+            if !ui.ctx().input(|i| i.pointer.any_down()) {
+                self.dragging = None;
+                if let Some(to) = target {
+                    // `to` is an insertion point; after removing `from` it shifts by one.
+                    let to = if to > from { to - 1 } else { to };
+                    if to != from {
+                        acts.push(TabAct::Move { from, to });
+                    }
+                }
+            }
+        }
         for act in acts {
             match act {
                 TabAct::Select(i) => self.active = i,
+                TabAct::Move { from, to } => self.active = move_tab(&mut self.tabs, self.active, from, to),
+                TabAct::Duplicate(i) => self.duplicate_tab(i),
                 TabAct::Rename(id) => {
                     if let Some(tab) = self.tabs.iter().find(|t| t.id() == id) {
                         self.renaming = Some(Renaming { id, text: tab.title().to_string(), focus: true });
@@ -632,6 +667,15 @@ impl SolaceApp {
                 TabAct::Close(ids) => self.request_close(ids),
             }
         }
+    }
+
+    /// Open a copy of tab `idx` right after it (flows not started) and show it.
+    fn duplicate_tab(&mut self, idx: usize) {
+        let Some(tab) = self.tabs.get(idx) else { return };
+        let copy = tab.duplicate(self.next_id, &self.config);
+        self.next_id += 1;
+        self.tabs.insert(idx + 1, copy);
+        self.active = idx + 1;
     }
 
     /// Close tabs; asks first when any of them still receives or browses.
@@ -847,6 +891,108 @@ fn apply_language(code: Option<&str>) {
     tracing::info!(language = solace_i18n::language().code, "UI language");
 }
 
+/// Move the item at `from` to index `to`; returns where the item that was
+/// at `active` is now (the active tab stays selected).
+fn move_tab<T>(items: &mut Vec<T>, active: usize, from: usize, to: usize) -> usize {
+    if from >= items.len() || to >= items.len() || from == to {
+        return active;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    if active == from {
+        to
+    } else if from < active && to >= active {
+        active - 1
+    } else if from > active && to <= active {
+        active + 1
+    } else {
+        active
+    }
+}
+
+/// Insertion point (0..=len) for a tab dropped at `pos`, among the tabs of
+/// the row under the pointer (the strip wraps): before the first tab whose
+/// centre is right of the pointer, else after the row's last tab. Gaps,
+/// the `+` button and the empty space right of the tabs count too. `None`
+/// when the pointer is not on a tab row (the drop is cancelled).
+fn drop_index(rects: &[egui::Rect], pos: egui::Pos2) -> Option<usize> {
+    let row: Vec<usize> = (0..rects.len()).filter(|&i| rects[i].expand2(egui::vec2(0.0, 3.0)).y_range().contains(pos.y)).collect();
+    let (&first, &last) = (row.first()?, row.last()?);
+    Some(row.iter().copied().find(|&i| pos.x < rects[i].center().x).unwrap_or(last + 1).max(first))
+}
+
+/// Tab close button: dim `×`, red background with a white `×` on hover.
+fn close_button(ui: &mut egui::Ui, p: &theme::Palette) -> egui::Response {
+    let side = ui.text_style_height(&egui::TextStyle::Body) + 2.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    let hot = resp.hovered() || resp.is_pointer_button_down_on();
+    if hot {
+        ui.painter().rect_filled(rect, 3.0, p.err);
+    }
+    let color = if hot { egui::Color32::WHITE } else { p.text_dim };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "×", font, color);
+    resp
+}
+
+/// Interaction shared by a tab's background and its title: select, rename,
+/// start dragging, context menu.
+fn tab_response(
+    resp: &egui::Response,
+    i: usize,
+    id: u64,
+    count: usize,
+    ids: &[u64],
+    acts: &mut Vec<TabAct>,
+    drag_started: &mut Option<usize>,
+) {
+    if resp.drag_started() {
+        *drag_started = Some(i);
+    }
+    if resp.dragged() {
+        resp.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+    if resp.clicked() {
+        acts.push(TabAct::Select(i));
+    }
+    if resp.double_clicked() {
+        acts.push(TabAct::Rename(id));
+    }
+    resp.context_menu(|ui| {
+        if ui.button(tr!("tabs.rename")).clicked() {
+            acts.push(TabAct::Rename(id));
+            ui.close_menu();
+        }
+        if ui.button(tr!("tabs.duplicate")).on_hover_text(tr!("tabs.duplicate_hover")).clicked() {
+            acts.push(TabAct::Duplicate(i));
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui.add_enabled(i > 0, egui::Button::new(tr!("tabs.move_left"))).clicked() {
+            acts.push(TabAct::Move { from: i, to: i - 1 });
+            ui.close_menu();
+        }
+        if ui.add_enabled(i + 1 < count, egui::Button::new(tr!("tabs.move_right"))).clicked() {
+            acts.push(TabAct::Move { from: i, to: i + 1 });
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui.button(tr!("app.close_tab")).clicked() {
+            acts.push(TabAct::Close(vec![id]));
+            ui.close_menu();
+        }
+        let others: Vec<u64> = ids.iter().copied().filter(|&o| o != id).collect();
+        if ui.add_enabled(!others.is_empty(), egui::Button::new(tr!("tabs.close_others"))).clicked() {
+            acts.push(TabAct::Close(others));
+            ui.close_menu();
+        }
+        if ui.button(tr!("tabs.close_all")).clicked() {
+            acts.push(TabAct::Close(ids.to_vec()));
+            ui.close_menu();
+        }
+    });
+}
+
 /// Remove the tabs `ids`; returns the new active index (the same tab if it
 /// stays open, else the tab at the same position or the last one).
 fn remove_tabs(tabs: &mut Vec<SessionTab>, active: usize, ids: &[u64]) -> usize {
@@ -911,6 +1057,159 @@ mod tests {
 
     fn tab(id: u64, alias: &str, mode: Mode, connector: &Arc<dyn Connector>, config: &AppConfig) -> SessionTab {
         SessionTab::new(id, conn(alias, "mock"), mode, connector.clone(), Arc::new(|| {}), config)
+    }
+
+    impl SolaceApp {
+        /// App without eframe (no window, mock backend).
+        fn for_test() -> Self {
+            Self {
+                config: AppConfig { spool_enabled: false, ..Default::default() },
+                config_path: None,
+                aliases: AliasList::default(),
+                connector: Arc::new(solace_engine::backend::MockConnector::isolated()),
+                backend: String::new(),
+                notify: Arc::new(|| {}),
+                tabs: Vec::new(),
+                active: 0,
+                next_id: 1,
+                new_tab: NewTabDialog::default(),
+                dark: true,
+                language: None,
+                cjk_font: true,
+                font_settings: crate::fonts::FontSettings::default(),
+                font_dialog: FontDialog::default(),
+                toast: None,
+                capture: None,
+                settings: SettingsDialog::default(),
+                pending_save: None,
+                pending_close: None,
+                renaming: None,
+                dragging: None,
+                tab_rects: Vec::new(),
+                debug_close: false,
+                options: <Options as clap::Parser>::parse_from(["solace-client", "--mock"]),
+            }
+        }
+    }
+
+    /// Dragging tab A onto the right half of tab C moves A to the end;
+    /// A stays the active tab.
+    #[test]
+    fn drag_reorders_tabs() {
+        let ctx = egui::Context::default();
+        let mut app = SolaceApp::for_test();
+        for alias in ["A", "B", "C"] {
+            app.open_tab(conn(alias, "mock"), Mode::Exchange);
+        }
+        app.active = 0;
+        let frame = |app: &mut SolaceApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::TopBottomPanel::top("tabs").show(ctx, |ui| app.tab_strip(ui));
+            });
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let rects = app.tab_rects.clone();
+        assert_eq!(rects.len(), 3);
+        // Grab A by its padding (left of the status dot), drop right of all tabs.
+        let start = egui::pos2(rects[0].left() + 3.0, rects[0].center().y);
+        let end = egui::pos2(rects[2].right() + 80.0, rects[2].center().y);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, vec![egui::Event::PointerMoved(start)]);
+        frame(&mut app, vec![button(start, true)]);
+        for k in 1..=10 {
+            let t = k as f32 / 10.0;
+            frame(&mut app, vec![egui::Event::PointerMoved(start + (end - start) * t)]);
+        }
+        assert_eq!(app.dragging, Some(0), "drag in progress");
+        frame(&mut app, vec![button(end, false)]);
+        frame(&mut app, vec![]);
+        let order: Vec<&str> = app.tabs.iter().map(|t| t.alias()).collect();
+        assert_eq!(order, ["B", "C", "A"]);
+        assert_eq!(app.tabs[app.active].alias(), "A", "dragged tab stays active");
+        assert!(app.dragging.is_none());
+    }
+
+    /// Duplicate of a browsing tab: same connection, name and inputs, opened
+    /// next to it and active; it does not browse.
+    #[test]
+    fn duplicate_tab_does_not_start_flows() {
+        let mut app = SolaceApp::for_test();
+        app.open_tab(conn("A", "mock"), Mode::Browse);
+        app.open_tab(conn("B", "mock"), Mode::Exchange);
+        app.tabs[0].set_title(Some("주문 모니터".into()));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while app.tabs[0].activity().is_empty() && std::time::Instant::now() < deadline {
+            for t in &mut app.tabs {
+                t.pump();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!app.tabs[0].activity().is_empty(), "original browses");
+
+        app.duplicate_tab(0);
+        assert_eq!(app.tabs.iter().map(|t| t.alias()).collect::<Vec<_>>(), ["A", "A", "B"]);
+        assert_eq!(app.active, 1, "the copy is shown");
+        let copy = &app.tabs[1];
+        assert_eq!((copy.title(), copy.mode), ("주문 모니터", Mode::Browse));
+        assert_ne!(copy.id(), app.tabs[0].id());
+        // Connected, but nothing started.
+        let deadline = std::time::Instant::now() + Duration::from_millis(800);
+        while std::time::Instant::now() < deadline {
+            for t in &mut app.tabs {
+                t.pump();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.tabs[1].state.is_connected());
+        assert!(app.tabs[1].activity().is_empty(), "copy must not browse / receive");
+        assert!(!app.tabs[0].activity().is_empty(), "original keeps browsing");
+    }
+
+    #[test]
+    fn move_tab_keeps_the_active_tab() {
+        // [A B C D], active C (2).
+        let mut v = vec!['A', 'B', 'C', 'D'];
+        assert_eq!(move_tab(&mut v, 2, 0, 3), 1);
+        assert_eq!(v, ['B', 'C', 'D', 'A']);
+        assert_eq!(v[1], 'C');
+        let mut v = vec!['A', 'B', 'C', 'D'];
+        assert_eq!(move_tab(&mut v, 2, 3, 0), 3);
+        assert_eq!(v, ['D', 'A', 'B', 'C']);
+        let mut v = vec!['A', 'B', 'C', 'D'];
+        assert_eq!(move_tab(&mut v, 2, 2, 0), 0, "moving the active tab");
+        assert_eq!(v, ['C', 'A', 'B', 'D']);
+        let mut v = vec!['A', 'B'];
+        assert_eq!(move_tab(&mut v, 0, 1, 5), 0, "out of range: no change");
+        assert_eq!(v, ['A', 'B']);
+    }
+
+    #[test]
+    fn drop_index_uses_tab_halves() {
+        let r = |x: f32| egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(100.0, 20.0));
+        let rects = [r(0.0), r(102.0), r(204.0)];
+        assert_eq!(drop_index(&rects, egui::pos2(10.0, 10.0)), Some(0));
+        assert_eq!(drop_index(&rects, egui::pos2(90.0, 10.0)), Some(1));
+        assert_eq!(drop_index(&rects, egui::pos2(101.0, 10.0)), Some(1), "gap between tabs");
+        assert_eq!(drop_index(&rects, egui::pos2(290.0, 10.0)), Some(3), "after the last tab");
+        assert_eq!(drop_index(&rects, egui::pos2(500.0, 10.0)), Some(3), "empty space right of the tabs");
+        assert_eq!(drop_index(&rects, egui::pos2(100.0, 60.0)), None, "below the strip: cancelled");
+        // Wrapped strip: second row.
+        let r2 = |x: f32| egui::Rect::from_min_size(egui::pos2(x, 24.0), egui::vec2(100.0, 20.0));
+        let wrapped = [r(0.0), r(102.0), r2(0.0), r2(102.0)];
+        assert_eq!(drop_index(&wrapped, egui::pos2(10.0, 30.0)), Some(2));
+        assert_eq!(drop_index(&wrapped, egui::pos2(400.0, 30.0)), Some(4));
+        assert_eq!(drop_index(&wrapped, egui::pos2(400.0, 10.0)), Some(2), "end of the first row");
     }
 
     /// Rename: custom name, cleared by empty or the profile name.

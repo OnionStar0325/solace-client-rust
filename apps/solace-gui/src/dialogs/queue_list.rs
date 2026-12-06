@@ -161,18 +161,19 @@ impl QueueListDialog {
             .default_size([560.0, 460.0])
             .show(ctx, |ui| {
                 let p = theme::palette(ui);
-                let needle = self.filter.trim().to_lowercase();
+                let name_filter = solace_core::NameFilter::new(&self.filter);
                 let rows: Vec<&QueueInfo> = self
                     .queues
                     .iter()
-                    .filter(|q| q.queue_name.to_lowercase().contains(&needle))
+                    .filter(|q| name_filter.matches(&q.queue_name))
                     .collect();
                 widgets::toolbar(ui, |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .desired_width(theme::FIELD_W)
                             .hint_text(tr!("queues.filter_hint")),
-                    );
+                    )
+                    .on_hover_text(tr!("queues.filter_hover"));
                     let idle = self.loading.is_none() && self.counting.is_none();
                     if widgets::button(ui, tr!("queues.count_consumers"), idle && !rows.is_empty())
                         .on_hover_text(tr!("queues.count_consumers_hover", n = rows.len()))

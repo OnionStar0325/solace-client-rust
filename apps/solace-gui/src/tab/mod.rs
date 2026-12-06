@@ -5,6 +5,7 @@
 mod browse;
 mod exchange;
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use eframe::egui::{self, Align, Layout, RichText};
@@ -138,6 +139,23 @@ impl SessionTab {
 
     pub fn custom_title(&self) -> Option<&str> {
         self.custom_title.as_deref()
+    }
+
+    /// New tab on the same connection with the same mode, name, inputs and
+    /// flow options. Receive / browse do not start (not even in Browse mode)
+    /// and the logs start empty.
+    pub fn duplicate(&self, id: u64, config: &AppConfig) -> SessionTab {
+        let mut tab = SessionTab::new(id, self.info.clone(), self.mode, self.connector.clone(), self.notify.clone(), config);
+        tab.auto_browse = false;
+        tab.custom_title = self.custom_title.clone();
+        tab.exchange.copy_inputs_from(&self.exchange);
+        tab.browse.copy_inputs_from(&self.browse);
+        for kind in [FlowKind::Browse, FlowKind::Consume] {
+            let (from, to) = (self.handle.settings(kind), tab.handle.settings(kind));
+            to.exclude.store(from.exclude.load(Ordering::Relaxed), Ordering::Relaxed);
+            to.format_json.store(from.format_json.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+        tab
     }
 
     /// Rename the tab; empty or the profile name restores the default.

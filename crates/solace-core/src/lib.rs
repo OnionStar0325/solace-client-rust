@@ -14,5 +14,5 @@ pub mod template;
 
 pub use alias::{AliasItem, AliasList};
 pub use config::{AppConfig, CollectorConfig, ConnectionInfo, ReconnectConfig, MAX_HOSTS, MAX_SEMP_HOSTS};
-pub use filter::{ExcludeFilter, SearchQuery};
+pub use filter::{ExcludeFilter, NameFilter, SearchQuery};
 pub use history::History;

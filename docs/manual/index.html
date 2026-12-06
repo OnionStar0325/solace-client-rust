@@ -270,7 +270,9 @@ solace-client --mock</code></pre>
   <li><b>+</b> or <kbd>Ctrl+T</kbd>: New session dialog.</li>
   <li>Tab dot color: green connected, yellow connecting, red failed / disconnected.</li>
   <li>Rename a tab: double-click its name, <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels, empty = profile name.</li>
-  <li>Right-click a tab: <b>Rename…</b>, <b>Close tab</b>, <b>Close other tabs</b>, <b>Close all tabs</b>.</li>
+  <li>Reorder tabs: drag a tab name to a new place (a line marks the drop point), <b>Move left</b> / <b>Move right</b> in the right-click menu, or <kbd>Ctrl+Shift+PgUp</kbd> / <kbd>PgDn</kbd>.</li>
+  <li>Right-click a tab: <b>Rename…</b>, <b>Duplicate tab</b>, <b>Move left</b>, <b>Move right</b>, <b>Close tab</b>, <b>Close other tabs</b>, <b>Close all tabs</b>.</li>
+  <li><b>Duplicate tab</b>: new tab next to it with the same connection, name, inputs (destinations, editor, receive / browse source) and Exclude / Format JSON options. Logs start empty; receive and browse are not started.</li>
   <li>Closing tabs that still receive or browse asks first; they close only on <b>OK</b>.</li>
   <li>Status bar: library in use, config file, tab count, last message (toast).</li>
 </ul>
@@ -279,7 +281,9 @@ solace-client --mock</code></pre>
   <li><b>+</b> 또는 <kbd>Ctrl+T</kbd>: 새 세션 창.</li>
   <li>탭 점 색: 초록 연결됨, 노랑 연결 중, 빨강 실패 / 끊김.</li>
   <li>탭 이름 바꾸기: 이름 더블클릭, <kbd>Enter</kbd> 저장, <kbd>Esc</kbd> 취소, 비우면 프로필 이름.</li>
-  <li>탭 오른쪽 클릭: <b>이름 바꾸기…</b>, <b>탭 닫기</b>, <b>다른 탭 닫기</b>, <b>모든 탭 닫기</b>.</li>
+  <li>탭 순서 변경: 탭 이름을 원하는 위치로 드래그(놓을 위치에 세로선 표시), 오른쪽 클릭 메뉴의 <b>왼쪽으로 이동</b> / <b>오른쪽으로 이동</b>, 또는 <kbd>Ctrl+Shift+PgUp</kbd> / <kbd>PgDn</kbd>.</li>
+  <li>탭 오른쪽 클릭: <b>이름 바꾸기…</b>, <b>탭 복제</b>, <b>왼쪽으로 이동</b>, <b>오른쪽으로 이동</b>, <b>탭 닫기</b>, <b>다른 탭 닫기</b>, <b>모든 탭 닫기</b>.</li>
+  <li><b>탭 복제</b>: 같은 접속 정보·이름·입력값(대상, 편집기, 수신 / 브라우즈 소스)과 제외 / JSON 포맷 옵션으로 바로 옆에 새 탭. 로그는 비어 있고 수신·브라우즈는 시작하지 않음.</li>
   <li>수신 / 브라우즈 중인 탭을 닫으면 먼저 확인. <b>확인</b>을 눌러야 닫힘.</li>
   <li>상태 줄: 사용 중인 라이브러리, 설정 파일, 탭 수, 최근 알림.</li>
 </ul>
@@ -428,12 +432,14 @@ solace-client --mock</code></pre>
 <ul class="en">
   <li>Opened by <b>…</b> next to a queue field. Needs <code>SEMPHostName</code>.</li>
   <li>List: one paged SEMP v2 request. Filter by name, double-click to select.</li>
+  <li>Filter: text = name contains it; <code>*</code> (any characters) and <code>?</code> (one character) match the whole name, e.g. <code>DEV/*</code>, <code>*/QUEUE</code>. Case is ignored. Same for <code>queues --filter</code>.</li>
   <li><b>Count consumers</b>: counts bound consumers (active + standby) and browsers of the listed queues only.</li>
   <li>Counting costs one SEMP request per queue: narrow the filter on busy brokers.</li>
 </ul>
 <ul class="ko">
   <li>큐 입력칸 옆 <b>…</b>로 열기. <code>SEMPHostName</code> 필요.</li>
   <li>목록: SEMP v2 페이지 요청 1회. 이름 필터, 더블클릭으로 선택.</li>
+  <li>필터: 일반 글자 = 이름에 포함, <code>*</code>(아무 글자들)·<code>?</code>(한 글자) = 이름 전체와 비교. 예: <code>DEV/*</code>, <code>*/QUEUE</code>. 대소문자 무시. <code>queues --filter</code>도 동일.</li>
   <li><b>컨슈머 수 조회</b>: 목록에 보이는 큐만 바인딩된 컨슈머(활성 + 대기)와 브라우저 수 조회.</li>
   <li>큐마다 SEMP 요청 1건: 운영 브로커에서는 필터로 대상을 좁힐 것.</li>
 </ul>
@@ -502,6 +508,7 @@ solace-client --mock</code></pre>
   <tr><td><kbd>Ctrl+T</kbd></td><td>New session</td></tr>
   <tr><td><kbd>Ctrl+W</kbd></td><td>Close tab</td></tr>
   <tr><td><kbd>Ctrl+Tab</kbd></td><td>Next tab</td></tr>
+  <tr><td><kbd>Ctrl+Shift+PgUp</kbd> / <kbd>PgDn</kbd></td><td>Move tab left / right</td></tr>
   <tr><td><kbd>Ctrl+F</kbd></td><td>Search</td></tr>
   <tr><td><kbd>Enter</kbd> / <kbd>Shift+Enter</kbd></td><td>Next / previous match (search field)</td></tr>
   <tr><td><kbd>Ctrl+Enter</kbd></td><td>Send (editor)</td></tr>
@@ -512,6 +519,7 @@ solace-client --mock</code></pre>
   <tr><td><kbd>Ctrl+T</kbd></td><td>새 세션</td></tr>
   <tr><td><kbd>Ctrl+W</kbd></td><td>탭 닫기</td></tr>
   <tr><td><kbd>Ctrl+Tab</kbd></td><td>다음 탭</td></tr>
+  <tr><td><kbd>Ctrl+Shift+PgUp</kbd> / <kbd>PgDn</kbd></td><td>탭 왼쪽 / 오른쪽으로 이동</td></tr>
   <tr><td><kbd>Ctrl+F</kbd></td><td>검색</td></tr>
   <tr><td><kbd>Enter</kbd> / <kbd>Shift+Enter</kbd></td><td>다음 / 이전 결과(검색창)</td></tr>
   <tr><td><kbd>Ctrl+Enter</kbd></td><td>전송(편집기)</td></tr>

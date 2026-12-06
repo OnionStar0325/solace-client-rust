@@ -9,12 +9,12 @@ use crate::env::Env;
 
 pub fn run(env: &Env, args: QueuesArgs) -> Result<ExitCode> {
     let info = env.profile(args.target.alias.as_deref())?;
-    let needle = args.filter.as_deref().unwrap_or("").to_lowercase();
+    let name_filter = solace_core::NameFilter::new(args.filter.as_deref().unwrap_or(""));
     let mut queues: Vec<_> = env
         .connector
         .list_queues(&info)?
         .into_iter()
-        .filter(|q| q.queue_name.to_lowercase().contains(&needle))
+        .filter(|q| name_filter.matches(&q.queue_name))
         .collect();
     if args.consumers {
         env.connector.count_consumers(&info, &mut queues)?;

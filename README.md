@@ -205,7 +205,9 @@ sqlite3 C:/data/orders.db "select received_at, json_extract(payload,'$.orderId')
 > 스풀 파일은 메시지 본문을 **암호화 없이** 디스크에 기록합니다. 민감한 데이터를 다룬다면 `SpoolEnabled: false` 로 끄거나
 > Keep spool 을 쓰지 마십시오.
 
-- 단축키: Ctrl+T 새 탭, Ctrl+W 닫기, Ctrl+Tab 다음 탭, Ctrl+F 검색.
+- 단축키: Ctrl+T 새 탭, Ctrl+W 닫기, Ctrl+Tab 다음 탭, Ctrl+Shift+PgUp/PgDn 탭 이동, Ctrl+F 검색.
+- 탭 순서 변경: 탭 이름 드래그, 오른쪽 클릭 메뉴의 왼쪽/오른쪽으로 이동, Ctrl+Shift+PgUp/PgDn.
+- 탭 복제(오른쪽 클릭 메뉴): 같은 접속 정보·이름·입력값·제외/JSON 포맷 옵션으로 옆에 새 탭. 로그는 비고, 수신·브라우즈는 시작하지 않습니다.
 - 언어: **보기 > 언어** 에서 시스템 / English / 한국어 를 고르면 즉시 바뀌고 다음 실행에도 유지됩니다.
   우선순위: `--lang ko` > 저장된 선택 > 시스템 언어(`SOLACE_LANG` 로 덮어쓰기 가능). 이미 표시된 로그 문구는 바뀌지 않습니다.
   CLI 출력은 스크립트 호환을 위해 영어로 유지됩니다.
@@ -263,6 +265,7 @@ solace-cli send -a Local -f tpl.json A -q DEV/QUEUE --reply-queue REPLY/DEV/QUEU
 solace-cli receive -a Local -t 'orders/>' -t 'alerts/*/high' -n 100 --output jsonl
 solace-cli receive -a Local -q DEV/QUEUE --yes --idle-timeout 5
 solace-cli queues -a Local --filter dev --json
+solace-cli queues -a Local --filter 'DEV/*'            # * 아무 글자들, ? 한 글자: 이름 전체와 비교(대소문자 무시)
 solace-cli queues -a Local --filter dev --consumers   # + CONSUMERS / BROWSERS 열
 #   CONSUMERS = 바인딩된 컨슈머 플로우(활성 + 대기), BROWSERS = 브라우저 플로우, ? = 조회 실패
 #   SEMP v2 큐 객체에는 bind 수가 없어 큐마다 txFlows 를 1건씩 조회합니다(16개 병렬).

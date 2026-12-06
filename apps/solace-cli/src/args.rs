@@ -224,7 +224,8 @@ pub struct ConsumeArgs {
 pub struct QueuesArgs {
     #[command(flatten)]
     pub target: Target,
-    /// Case-insensitive substring filter.
+    /// Case-insensitive name filter: substring, or with `*` (any characters)
+    /// and `?` (one character) a match of the whole name, e.g. 'DEV/*'.
     #[arg(long)]
     pub filter: Option<String>,
     #[arg(long)]

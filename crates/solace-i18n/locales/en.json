@@ -28,7 +28,7 @@
     "language": "Language",
     "language_system": "System ({name})",
     "help": "Help",
-    "shortcuts_tabs": "Ctrl+T new tab · Ctrl+W close · Ctrl+Tab next tab",
+    "shortcuts_tabs": "Ctrl+T new tab · Ctrl+W close · Ctrl+Tab next tab · Ctrl+Shift+PgUp/PgDn move tab",
     "shortcuts_edit": "Ctrl+F search · Ctrl+Enter send · Alt+↑/↓ history"
   },
   "app": {
@@ -248,14 +248,15 @@
   },
   "queues": {
     "title": "Queues — {title}",
-    "filter_hint": "Filter queue name",
+    "filter_hint": "Filter queue name (* ? wildcards)",
     "count": "{shown} of {total} queue(s) — double-click to select",
     "consumers": "consumers {n}",
     "consumers_browsers": "consumers {consumers} · browsers {browsers}",
     "consumers_unknown": "consumers ?",
     "count_consumers": "Count consumers",
     "count_consumers_hover": "Count bound consumers / browsers of the {n} listed queues (one SEMP request per queue; narrow the filter on busy brokers)",
-    "counted_at": "· consumers as of {time} ({n} queues)"
+    "counted_at": "· consumers as of {time} ({n} queues)",
+    "filter_hover": "Without * or ?: name contains the text. With *: any characters, ?: one character, matched against the whole name (DEV/*, */QUEUE). Case is ignored."
   },
   "settings": {
     "title": "Settings",
@@ -316,10 +317,14 @@
     "load_failed": "Cannot use font {name}, using the default: {error}"
   },
   "tabs": {
-    "hover": "Double-click to rename · right-click for more",
+    "hover": "Double-click to rename · drag to reorder · right-click for more",
     "rename": "Rename…",
     "close_others": "Close other tabs",
-    "close_all": "Close all tabs"
+    "close_all": "Close all tabs",
+    "move_left": "Move left",
+    "move_right": "Move right",
+    "duplicate": "Duplicate tab",
+    "duplicate_hover": "New tab with the same connection and inputs; receive / browse are not started"
   },
   "close": {
     "title": "Close running tabs",

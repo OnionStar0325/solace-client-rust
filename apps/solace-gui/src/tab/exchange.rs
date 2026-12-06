@@ -77,6 +77,23 @@ impl ExchangeView {
         }
     }
 
+    /// Take over the inputs of `other` (tab duplicate); logs, pending sends
+    /// and running flows are not copied.
+    pub fn copy_inputs_from(&mut self, other: &ExchangeView) {
+        self.dest_kind = other.dest_kind;
+        self.dest = other.dest.clone();
+        self.reply_kind = other.reply_kind;
+        self.reply_queue = other.reply_queue.clone();
+        self.listen_reply = other.listen_reply;
+        self.send_mode = other.send_mode;
+        self.persistent = other.persistent;
+        self.encoding = other.encoding;
+        self.editor = other.editor.clone();
+        self.recv_kind = other.recv_kind;
+        self.consume_queue = other.consume_queue.clone();
+        self.recv_topics = other.recv_topics.clone();
+    }
+
     pub fn debug_consume(&mut self) {
         self.confirm_consume = Some(self.consume_queue.trim().to_string());
     }

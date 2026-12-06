@@ -59,6 +59,13 @@ impl BrowseView {
         }
     }
 
+    /// Take over the source of `other` (tab duplicate); nothing is started.
+    pub fn copy_inputs_from(&mut self, other: &BrowseView) {
+        self.source_kind = other.source_kind;
+        self.queue = other.queue.clone();
+        self.topics = other.topics.clone();
+    }
+
     pub fn on_collect_started(&mut self, collectors: Vec<CollectInfo>) {
         self.collectors = collectors;
     }
