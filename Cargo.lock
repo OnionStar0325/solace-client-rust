@@ -680,6 +680,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "parking_lot",
  "percent-encoding",
+ "pollster",
  "profiling",
  "raw-window-handle",
  "ron",
@@ -689,6 +690,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+ "wgpu",
  "winapi",
  "windows-sys 0.59.0",
  "winit",
@@ -2187,6 +2189,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pollster"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2745,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "solace-cli"
-version = "0.2.1-rc.1"
+version = "0.2.1-rc.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2762,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "solace-core"
-version = "0.2.1-rc.1"
+version = "0.2.1-rc.2"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2778,7 +2786,7 @@ dependencies = [
 
 [[package]]
 name = "solace-engine"
-version = "0.2.1-rc.1"
+version = "0.2.1-rc.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2796,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "solace-gui"
-version = "0.2.1-rc.1"
+version = "0.2.1-rc.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2819,7 +2827,7 @@ dependencies = [
 
 [[package]]
 name = "solace-i18n"
-version = "0.2.1-rc.1"
+version = "0.2.1-rc.2"
 dependencies = [
  "regex",
  "serde_json",
@@ -2828,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "solace-semp"
-version = "0.2.1-rc.1"
+version = "0.2.1-rc.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -2839,7 +2847,7 @@ dependencies = [
 
 [[package]]
 name = "solclient"
-version = "0.2.1-rc.1"
+version = "0.2.1-rc.2"
 dependencies = [
  "libloading",
  "thiserror 2.0.21",
@@ -3614,6 +3622,7 @@ dependencies = [
  "document-features",
  "js-sys",
  "log",
+ "naga",
  "parking_lot",
  "profiling",
  "raw-window-handle",
@@ -3662,6 +3671,7 @@ dependencies = [
  "arrayvec",
  "ash",
  "bitflags 2.13.2",
+ "block",
  "bytemuck",
  "cfg_aliases",
  "core-graphics-types",

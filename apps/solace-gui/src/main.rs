@@ -22,7 +22,7 @@ use clap::Parser;
 /// 256 px entry of `assets/icon.ico` (see `assets/README.md`).
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/icon-256.png");
 
-#[derive(Debug, Parser)]
+#[derive(Debug, Clone, Parser)]
 #[command(name = "solace-client", version, about = "Solace PubSub+ desktop client")]
 pub struct Options {
     /// Path of connectioninfo.json.
@@ -83,11 +83,43 @@ fn main() -> eframe::Result {
     if std::env::var_os("SOLACE_GUI_SCREENSHOT").is_some() {
         native.persistence_path = Some(std::env::temp_dir().join(format!("solace-client-capture-{}", std::process::id())));
     }
+    let renderer = choose_renderer();
+    native.renderer = renderer;
+    tracing::info!(?renderer, "renderer");
+    let result = run(native.clone(), options.clone());
+    // wgpu could not start (no usable GPU adapter): retry with OpenGL.
+    #[cfg(target_os = "macos")]
+    if let (Err(e), eframe::Renderer::Wgpu) = (&result, renderer) {
+        tracing::warn!(error = %e, "wgpu renderer failed, retrying with OpenGL");
+        native.renderer = eframe::Renderer::Glow;
+        return run(native, options);
+    }
+    result
+}
+
+fn run(native: eframe::NativeOptions, options: Options) -> eframe::Result {
     eframe::run_native(
         "Solace Client",
         native,
         Box::new(move |cc| Ok(Box::new(app::SolaceApp::new(cc, options)))),
     )
+}
+
+/// Renderer: `SOLACE_GUI_RENDERER=glow|wgpu` when set (and built in), else
+/// wgpu (Metal) on macOS and OpenGL elsewhere.
+fn choose_renderer() -> eframe::Renderer {
+    let wanted = std::env::var("SOLACE_GUI_RENDERER").unwrap_or_default().to_ascii_lowercase();
+    #[cfg(target_os = "macos")]
+    {
+        if wanted != "glow" {
+            return eframe::Renderer::Wgpu;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    if wanted == "wgpu" {
+        tracing::warn!("this build has no wgpu renderer; using OpenGL");
+    }
+    eframe::Renderer::Glow
 }
 
 /// Daily rolling log file in the per-user data directory (non-blocking writer).

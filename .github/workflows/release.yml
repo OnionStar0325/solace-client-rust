@@ -66,10 +66,61 @@ jobs:
             tar czf "$dir.tar.gz" "$dir"
           fi
           ls -l "$dir".*
+      - name: macOS app bundle and DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          short="${version%%-*}"   # bundle versions are numeric only (0.2.1)
+          bin="target/${{ matrix.target }}/release"
+          stage="dmg/Solace Client"
+          app="$stage/Solace Client.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp "$bin/solace-client" "$app/Contents/MacOS/"
+          # Icon: .icns from the 256 px PNG.
+          iconset=SolaceClient.iconset
+          mkdir -p "$iconset"
+          for s in 16 32 128 256 512; do
+            sips -z $s $s assets/icon-256.png --out "$iconset/icon_${s}x${s}.png" > /dev/null
+            d=$((s * 2))
+            if [ $d -le 512 ]; then
+              sips -z $d $d assets/icon-256.png --out "$iconset/icon_${s}x${s}@2x.png" > /dev/null
+            fi
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/SolaceClient.icns"
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Solace Client</string>
+            <key>CFBundleDisplayName</key><string>Solace Client</string>
+            <key>CFBundleIdentifier</key><string>io.github.onionstar0325.solace-client</string>
+            <key>CFBundleExecutable</key><string>solace-client</string>
+            <key>CFBundleIconFile</key><string>SolaceClient</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${short}</string>
+            <key>CFBundleVersion</key><string>${short}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          plutil -lint "$app/Contents/Info.plist"
+          # Ad-hoc signature for the whole bundle (not notarized).
+          codesign --force --deep --sign - "$app"
+          codesign --verify --verbose "$app"
+          cp "$bin/solace-cli" README.md LICENSE "$stage/"
+          cp -r examples "$stage/"
+          ln -s /Applications "$stage/Applications"
+          dmg="solace-client-${GITHUB_REF_NAME}-${{ matrix.name }}.dmg"
+          hdiutil create -volname "Solace Client ${version}" -srcfolder "$stage" -ov -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          ls -l "$dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: solace-client-*.${{ matrix.ext }}
+          path: |
+            solace-client-*.${{ matrix.ext }}
+            solace-client-*.dmg
 
   release:
     needs: build
@@ -92,7 +143,9 @@ jobs:
             - The Solace C API (`libsolclient`) is not included: download it from Solace and point
               `SolclientLibrary` (or `--lib`) at it. `--mock` runs without it.
             - Windows needs the Microsoft Visual C++ 2015-2022 Redistributable (x64).
-            - Binaries are not code-signed (SmartScreen / Gatekeeper may warn; on macOS:
-              `xattr -d com.apple.quarantine <file>`).
+            - macOS: `.dmg` = `Solace Client.app` (drag to Applications) + `solace-cli`; `.tar.gz` = plain binaries.
+              The GUI draws with Metal (wgpu); `SOLACE_GUI_RENDERER=glow` switches back to OpenGL.
+            - Binaries are not code-signed / notarized (SmartScreen / Gatekeeper may warn; on macOS:
+              right-click > Open, or `xattr -dr com.apple.quarantine "/Applications/Solace Client.app"`).
             - Manual: https://onionstar0325.github.io/solace-client-rust/manual/
             - This Rust conversion was generated with AI; review and test before production use.

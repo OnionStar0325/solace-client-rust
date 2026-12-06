@@ -50,6 +50,11 @@ cargo build --release
 # target/release/solace-cli(.exe)     CLI
 ```
 
+macOS에서 GUI는 wgpu(Metal)로 그립니다(OpenGL은 macOS에서 사용 중단 예정이고 Intel Mac에서 느림). 시작에 실패하면 OpenGL로 다시 시도하며,
+`SOLACE_GUI_RENDERER=glow` / `wgpu`로 강제할 수 있습니다. 다른 OS는 OpenGL입니다.
+
+릴리스(`v*` 태그 push, `.github/workflows/release.yml`): Windows zip, Linux tar.gz, macOS(arm64 / x64) tar.gz와 DMG(`Solace Client.app` + `solace-cli`).
+
 Linux는 빌드에 별도 개발 패키지가 필요 없습니다(X11/Wayland/xkbcommon을 런타임에 로드).
 GUI 실행에는 `libxkbcommon-x11-0`, OpenGL(`libgl1`), 한글 표시용 CJK 폰트(`fonts-nanum` 또는 `fonts-noto-cjk`)가 필요합니다.
 
