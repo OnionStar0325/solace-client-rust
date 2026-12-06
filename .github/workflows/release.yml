@@ -1,0 +1,98 @@
+name: release
+
+# Push a tag `v<version>` (same as [workspace.package] version in Cargo.toml)
+# to build every platform and publish a GitHub Release with the archives.
+# Tags with a pre-release part (v0.3.0-rc.1) create a pre-release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc,   name: windows-x64, ext: zip,    test: true }
+          - { os: ubuntu-latest,  target: x86_64-unknown-linux-gnu, name: linux-x64,   ext: tar.gz, test: true }
+          - { os: macos-latest,   target: aarch64-apple-darwin,     name: macos-arm64, ext: tar.gz, test: true }
+          # Intel Macs: cross-compiled on the Apple Silicon runner.
+          - { os: macos-latest,   target: x86_64-apple-darwin,      name: macos-x64,   ext: tar.gz, test: false }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libgl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Tag matches the Cargo version
+        shell: bash
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo version $v"
+            exit 1
+          fi
+      - name: Test
+        if: matrix.test
+        run: cargo test --workspace --target ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --workspace --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          dir="solace-client-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          bin="target/${{ matrix.target }}/release"
+          mkdir -p "$dir"
+          for exe in solace-client solace-cli; do
+            if [ -f "$bin/$exe.exe" ]; then cp "$bin/$exe.exe" "$dir/"; else cp "$bin/$exe" "$dir/"; fi
+          done
+          cp README.md LICENSE "$dir/"
+          cp -r examples "$dir/"
+          if [ "${{ matrix.ext }}" = zip ]; then
+            7z a "$dir.zip" "$dir" > /dev/null
+          else
+            tar czf "$dir.tar.gz" "$dir"
+          fi
+          ls -l "$dir".*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: solace-client-*.${{ matrix.ext }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body: |
+            Desktop app `solace-client` and CLI `solace-cli` for Windows, Linux and macOS.
+
+            - The Solace C API (`libsolclient`) is not included: download it from Solace and point
+              `SolclientLibrary` (or `--lib`) at it. `--mock` runs without it.
+            - Windows needs the Microsoft Visual C++ 2015-2022 Redistributable (x64).
+            - Binaries are not code-signed (SmartScreen / Gatekeeper may warn; on macOS:
+              `xattr -d com.apple.quarantine <file>`).
+            - Manual: https://onionstar0325.github.io/solace-client-rust/manual/
+            - This Rust conversion was generated with AI; review and test before production use.
