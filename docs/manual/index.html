@@ -161,8 +161,8 @@
 <!-- ============================================================ -->
 <h2 id="install"><span class="en">Install &amp; run</span><span class="ko">설치 및 실행</span></h2>
 <h3><span class="en">Build</span><span class="ko">빌드</span></h3>
-<ul class="en"><li>Rust 1.87 or later.</li><li>Linux runtime: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, a CJK font for Korean.</li></ul>
-<ul class="ko"><li>Rust 1.87 이상.</li><li>Linux 실행: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, 한글 표시용 CJK 글꼴.</li></ul>
+<ul class="en"><li>Rust 1.89 or later.</li><li>Linux runtime: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, a CJK font for Korean.</li></ul>
+<ul class="ko"><li>Rust 1.89 이상.</li><li>Linux 실행: <code>libxkbcommon-x11-0</code>, <code>libgl1</code>, 한글 표시용 CJK 글꼴.</li></ul>
 <pre><code>cargo build --release
 # target/release/solace-client(.exe)   desktop app
 # target/release/solace-cli(.exe)      CLI
@@ -250,12 +250,16 @@ solace-client --mock</code></pre>
 </table>
 <ul class="en">
   <li>Message variables: <code>${1}</code>, <code>${2}</code>… (CLI arguments), <code>${TimeKey}</code>, <code>$[1,2,3]</code> (random digit from the list).</li>
-  <li>Passwords are stored in plain text in this file.</li>
+  <li>Passwords are stored in plain text in this file. On Linux/macOS a config file the app creates is owner-only (0600); log and spool folders are owner-only (0700).</li>
+  <li>Reading the library or <code>connectioninfo.json</code> from the working folder (not the exe folder) logs a warning: run only from folders you trust.</li>
+  <li><code>http://</code> SEMP URLs log a warning (admin password sent unencrypted); prefer <code>https://</code>.</li>
   <li>After a reconnect, topic subscriptions and queue flows (receive, browse) are restored automatically.</li>
 </ul>
 <ul class="ko">
   <li>메시지 변수: <code>${1}</code>, <code>${2}</code>… (CLI 인자), <code>${TimeKey}</code>, <code>$[1,2,3]</code> (목록 중 무작위 숫자).</li>
-  <li>비밀번호는 이 파일에 평문으로 저장됨.</li>
+  <li>비밀번호는 이 파일에 평문으로 저장됨. Linux/macOS에서 앱이 새로 만드는 설정 파일은 소유자 전용(0600), 로그·스풀 폴더도 소유자 전용(0700).</li>
+  <li>라이브러리나 <code>connectioninfo.json</code>을 작업 폴더(실행 파일 폴더가 아닌 곳)에서 읽으면 경고 기록: 믿을 수 있는 폴더에서만 실행.</li>
+  <li>SEMP URL이 <code>http://</code>면 경고 기록(관리자 비밀번호가 암호화 없이 전송). <code>https://</code> 권장.</li>
   <li>재접속되면 토픽 구독과 큐 플로우(수신, 브라우즈)는 자동 복구.</li>
 </ul>
 

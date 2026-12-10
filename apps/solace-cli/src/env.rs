@@ -26,6 +26,13 @@ impl Env {
         let config = match paths::resolve(global.config.as_deref(), paths::CONNECTION_FILE) {
             Some(path) => {
                 tracing::info!(path = %path.display(), "configuration");
+                if global.config.is_none() && paths::from_work_dir(&path) {
+                    tracing::warn!(
+                    path = %path.display(),
+                    "connectioninfo.json is read from the working folder; make sure you trust this folder \
+                     (it can name the solClient library to load)"
+                );
+                }
                 AppConfig::load(&path)?
             }
             None if global.mock => mock_config(),

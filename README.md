@@ -42,7 +42,7 @@ assets/                     앱 아이콘 (원본 SolaceClient의 icon.ico, MIT 
 
 ## 빌드
 
-Rust 1.87 이상.
+Rust 1.89 이상.
 
 ```shell
 cargo build --release
@@ -54,6 +54,7 @@ macOS에서 GUI는 wgpu(Metal)로 그립니다(OpenGL은 macOS에서 사용 중�
 `SOLACE_GUI_RENDERER=glow` / `wgpu`로 강제할 수 있습니다. 다른 OS는 OpenGL입니다.
 
 릴리스(`v*` 태그 push, `.github/workflows/release.yml`): Windows zip, Linux tar.gz, macOS(arm64 / x64) tar.gz와 DMG(`Solace Client.app` + `solace-cli`).
+다운로드 검증: `SHA256SUMS.txt`, 빌드 출처 `gh attestation verify <파일> -R OnionStar0325/solace-client-rust`.
 
 Linux는 빌드에 별도 개발 패키지가 필요 없습니다(X11/Wayland/xkbcommon을 런타임에 로드).
 GUI 실행에는 `libxkbcommon-x11-0`, OpenGL(`libgl1`), 한글 표시용 CJK 폰트(`fonts-nanum` 또는 `fonts-noto-cjk`)가 필요합니다.
@@ -76,6 +77,7 @@ sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian
 검색 순서: `--lib` / `SOLCLIENT_LIB` → `connectioninfo.json`의 `SolclientLibrary` → 실행 파일 폴더 → 작업 폴더 → OS 기본 경로(PATH, `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`).
 `--lib` / `SOLCLIENT_LIB` / `SolclientLibrary`에는 라이브러리 파일 경로 또는 라이브러리 파일이 있는 폴더(예: C API의 `lib\win-x64`)를 지정할 수 있습니다.
 로드에 실패하면 시도한 경로와 OS 오류(예: 의존 DLL 누락 `os error 126`)를 함께 표시합니다.
+작업 폴더(실행 파일 폴더가 아닌 곳)에서 라이브러리나 `connectioninfo.json`을 읽으면 경고를 남깁니다. 믿을 수 있는 폴더에서만 실행하십시오.
 
 브로커 없이 써 보려면 `--mock` (프로세스 내 가짜 브로커: `DEV/QUEUE`, `REPLY/DEV/QUEUE`, 1초마다 메시지가 쌓이는 `DEMO/TICKER`).
 
@@ -84,6 +86,9 @@ sudo apt-get install -y libxkbcommon-x11-0 libgl1 fonts-nanum   # Ubuntu/Debian
 `connectioninfo.json` 검색 순서: `--config` / `SOLACE_CONFIG` → 작업 폴더 → 실행 파일 폴더 → 사용자 설정 폴더
 (Windows `%APPDATA%\solace-client`, macOS `~/Library/Application Support/solace-client`, Linux `~/.config/solace-client`).
 `aliases.yaml`도 같은 순서로 찾습니다.
+
+보안: 비밀번호는 `connectioninfo.json`에 평문으로 저장됩니다. Linux/macOS에서 앱이 새로 만드는 설정 파일은 소유자만 읽을 수 있고(0600),
+로그·스풀 폴더도 소유자 전용(0700)입니다. SEMP가 `http://`이면 관리자 계정이 암호화 없이 전송된다는 경고를 남깁니다. `https://`를 권장합니다.
 
 ```json
 {

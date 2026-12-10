@@ -76,7 +76,7 @@ impl ReconnectConfig {
 }
 
 /// One broker connection profile.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct ConnectionInfo {
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -99,6 +99,27 @@ pub struct ConnectionInfo {
     /// Profile's own connect / reconnect settings; `None` = global `Reconnect`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reconnect: Option<ReconnectConfig>,
+}
+
+/// Like the derived `Debug`, but never prints the password, so a profile
+/// written to a log or an error message does not leak it.
+impl std::fmt::Debug for ConnectionInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let password = if self.password.is_empty() { "" } else { "***" };
+        f.debug_struct("ConnectionInfo")
+            .field("alias", &self.alias)
+            .field("host_name", &self.host_name)
+            .field("vpn_name", &self.vpn_name)
+            .field("queue_name", &self.queue_name)
+            .field("user_name", &self.user_name)
+            .field("password", &password)
+            .field("semp_host_name", &self.semp_host_name)
+            .field("reply_queue_name", &self.reply_queue_name)
+            .field("time_key_variable", &self.time_key_variable)
+            .field("exclude_patterns", &self.exclude_patterns)
+            .field("reconnect", &self.reconnect)
+            .finish()
+    }
 }
 
 impl ConnectionInfo {
@@ -281,13 +302,26 @@ impl AppConfig {
     }
 
     /// Write as pretty JSON with the OS line ending.
+    ///
+    /// The file holds passwords: on Unix a new file is created owner-only
+    /// (0600); an existing file keeps its permissions.
     pub fn save(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
         let mut text = crate::content::to_os_newlines(&serde_json::to_string_pretty(self)?).into_owned();
         text.push_str(crate::content::LINE_ENDING);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        std::fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        open.open(path)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+            .with_context(|| format!("cannot write {}", path.display()))
     }
 
     /// Fill derived values: unnamed profiles get `Noname-N`, and profiles
@@ -392,6 +426,26 @@ mod tests {
         let json = serde_json::to_string(&raw).unwrap();
         assert!(!json.contains("Noname"), "saving raw does not write derived values");
         assert_eq!(raw.normalized(), AppConfig::from_json(LIST).unwrap());
+    }
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let info = ConnectionInfo { user_name: "admin".into(), password: "s3cret-pw".into(), ..Default::default() };
+        let text = format!("{info:?} {info:#?}");
+        assert!(!text.contains("s3cret-pw"), "{text}");
+        assert!(text.contains("admin") && text.contains("***"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_creates_an_owner_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("cfg-perm-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        AppConfig::from_json(LIST).unwrap().save(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mode, 0o600);
     }
 
     #[test]

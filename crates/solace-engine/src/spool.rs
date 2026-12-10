@@ -143,6 +143,9 @@ impl SpoolFiles {
         );
         let dir = base.join("session").join(&name);
         std::fs::create_dir_all(&dir)?;
+        // Spooled message bodies: owner-only on Unix (the folder moves as a
+        // whole when the spool is kept).
+        solace_core::paths::restrict_dir(&dir);
         Ok(Arc::new(Self {
             base: base.to_path_buf(),
             dir,

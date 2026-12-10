@@ -11,9 +11,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1-rc.2"
+version = "0.2.1-rc.3"
 edition = "2021"
-rust-version = "1.87"
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/OnionStar0325/solace-client-rust"
 
@@ -37,7 +37,7 @@ rand = "0.8"
 crossbeam-channel = "0.5"
 libloading = "0.8"
 ureq = { version = "2", features = ["json"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 clap = { version = "4", features = ["derive", "env"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

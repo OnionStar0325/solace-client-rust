@@ -289,6 +289,13 @@ impl SolaceApp {
 
     fn reload_config(&mut self) {
         self.config_path = paths::resolve(self.options.config.as_deref(), paths::CONNECTION_FILE);
+        if let Some(path) = self.config_path.as_ref().filter(|p| self.options.config.is_none() && paths::from_work_dir(p)) {
+            tracing::warn!(
+                path = %path.display(),
+                "connectioninfo.json is read from the working folder; make sure you trust this folder \
+                 (it can name the solClient library to load)"
+            );
+        }
         self.config = match &self.config_path {
             Some(path) => match AppConfig::load(path) {
                 Ok(cfg) => cfg,

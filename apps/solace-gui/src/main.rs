@@ -126,6 +126,7 @@ fn choose_renderer() -> eframe::Renderer {
 fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     let dir = solace_core::paths::log_dir();
     std::fs::create_dir_all(&dir).ok()?;
+    solace_core::paths::restrict_dir(&dir);
     let appender = tracing_appender::rolling::daily(&dir, "solace-client.log");
     let (writer, guard) = tracing_appender::non_blocking(appender);
     let filter = tracing_subscriber::EnvFilter::try_from_env("SOLACE_LOG")

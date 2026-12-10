@@ -124,7 +124,10 @@ impl SempClient {
     }
 
     fn with_hosts_agent(agent: ureq::Agent, hosts: Vec<String>, user: &str, password: &str) -> Self {
-        let bases = hosts.iter().map(|h| format!("{}/SEMP/v2", h.trim_end_matches('/'))).collect();
+        let bases: Vec<String> = hosts.iter().map(|h| format!("{}/SEMP/v2", h.trim_end_matches('/'))).collect();
+        for base in &bases {
+            warn_plain_http(base);
+        }
         let auth = format!("Basic {}", base64(format!("{user}:{password}").as_bytes()));
         Self { agent, bases, preferred: AtomicUsize::new(0), auth }
     }
@@ -247,12 +250,63 @@ impl SempClient {
         for _ in 0..MAX_PAGES {
             queues.extend(std::mem::take(&mut page.data));
             match page.meta.paging.take().and_then(|p| p.next_page_uri) {
-                Some(next) if !next.is_empty() => page = self.get_url(&next)?,
+                Some(next) if !next.is_empty() => {
+                    let base = self.current_host().unwrap_or_default();
+                    page = self.get_url(&same_origin_page(base, &next)?)?
+                }
                 _ => break,
             }
         }
         queues.sort_by(|a, b| a.queue_name.cmp(&b.queue_name));
         Ok(queues)
+    }
+}
+
+/// `scheme://authority` of `url`, lower-cased (empty for a relative URL).
+fn origin(url: &str) -> String {
+    match url.find("://") {
+        Some(i) => {
+            let rest = &url[i + 3..];
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            url[..i + 3 + end].to_ascii_lowercase()
+        }
+        None => String::new(),
+    }
+}
+
+/// Paging link to request next. The broker's `nextPageUri` is followed with
+/// the credentials, so it must stay on the host that answered (`base` =
+/// `<host>/SEMP/v2`). A link naming another host (e.g. the broker's own name
+/// behind a proxy or NAT) or a relative link is re-based onto `base`; a link
+/// without `/SEMP/v2` is refused.
+fn same_origin_page(base: &str, next: &str) -> Result<String> {
+    if !origin(next).is_empty() && origin(next) == origin(base) {
+        return Ok(next.to_string());
+    }
+    const API: &str = "/SEMP/v2";
+    match next.find(API) {
+        Some(i) => {
+            let rebased = format!("{base}{}", &next[i + API.len()..]);
+            if !origin(next).is_empty() {
+                tracing::debug!(next, %rebased, "SEMP paging link names another host; staying on the configured host");
+            }
+            Ok(rebased)
+        }
+        None => anyhow::bail!("SEMP paging link `{next}` does not point at {base}; not following it"),
+    }
+}
+
+/// Warn once per host when SEMP credentials go over plain HTTP.
+fn warn_plain_http(base: &str) {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static WARNED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    if !base.to_ascii_lowercase().starts_with("http://") {
+        return;
+    }
+    let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
+    if warned.get_or_insert_with(HashSet::new).insert(base.to_string()) {
+        tracing::warn!(host = %base, "SEMP over plain HTTP: the admin user and password are sent unencrypted; use https:// when the broker offers it");
     }
 }
 
@@ -285,6 +339,34 @@ fn base64(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paging_links_stay_on_the_configured_host() {
+        let base = "http://10.0.0.1:8080/SEMP/v2";
+        let same = "http://10.0.0.1:8080/SEMP/v2/monitor/msgVpns/v/queues?count=1000&cursor=abc";
+        assert_eq!(same_origin_page(base, same).unwrap(), same, "same host: unchanged");
+        assert_eq!(
+            same_origin_page(base, "HTTP://10.0.0.1:8080/SEMP/v2/x?c=1").unwrap(),
+            "HTTP://10.0.0.1:8080/SEMP/v2/x?c=1",
+            "scheme/host case does not matter"
+        );
+        assert_eq!(
+            same_origin_page(base, "http://evil.example/SEMP/v2/monitor/q?cursor=1").unwrap(),
+            "http://10.0.0.1:8080/SEMP/v2/monitor/q?cursor=1",
+            "other host: re-based, credentials never leave the configured host"
+        );
+        assert_eq!(
+            same_origin_page("https://proxy/solace/SEMP/v2", "http://broker:8080/SEMP/v2/monitor/q?c=2").unwrap(),
+            "https://proxy/solace/SEMP/v2/monitor/q?c=2",
+            "path prefix of the configured host is kept"
+        );
+        assert_eq!(
+            same_origin_page(base, "/SEMP/v2/monitor/q?c=3").unwrap(),
+            "http://10.0.0.1:8080/SEMP/v2/monitor/q?c=3",
+            "relative link"
+        );
+        assert!(same_origin_page(base, "http://evil.example/steal").is_err());
+    }
 
     /// Minimal HTTP server answering every request with `status` + `body`.
     fn serve(status: &'static str, body: &'static str) -> u16 {

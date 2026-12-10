@@ -52,6 +52,13 @@ impl SolClient {
                     check(&api, "solClient_initialize", rc)?;
                     let path = candidate.display().to_string();
                     tracing::info!(library = %path, "solClient loaded");
+                    if from_work_dir_search(explicit, &candidate) {
+                        tracing::warn!(
+                            library = %path,
+                            "solClient library loaded from the working folder; make sure you trust this folder \
+                             (set SolclientLibrary or SOLCLIENT_LIB to choose the library explicitly)"
+                        );
+                    }
                     let lib = Arc::new(SolClient { api, path });
                     let _ = INSTANCE.set(lib.clone());
                     return Ok(lib);
@@ -69,6 +76,30 @@ impl SolClient {
     pub fn path(&self) -> &str {
         &self.path
     }
+}
+
+/// `true` when `loaded` was found by the working-folder search (not named by
+/// `explicit` / `SOLCLIENT_LIB`, and the working folder is not the
+/// executable folder).
+fn from_work_dir_search(explicit: Option<&Path>, loaded: &Path) -> bool {
+    let mut configured = Vec::new();
+    if let Some(p) = explicit {
+        push_configured(&mut configured, p);
+    }
+    if let Some(p) = std::env::var_os("SOLCLIENT_LIB") {
+        push_configured(&mut configured, Path::new(&p));
+    }
+    if configured.iter().any(|c| c == loaded) {
+        return false;
+    }
+    let (Ok(cwd), Some(exe)) = (
+        std::env::current_dir(),
+        std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)),
+    ) else {
+        return false;
+    };
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    loaded.parent().is_some_and(|d| canon(d) == canon(&cwd)) && canon(&cwd) != canon(&exe)
 }
 
 /// A configured location may be the library file itself or the folder that
