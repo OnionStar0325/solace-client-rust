@@ -114,7 +114,15 @@ pub fn apply(ctx: &egui::Context, dark: bool, fonts: &crate::fonts::FontSettings
         (TextStyle::Monospace, FontId::new(fonts.mono_size, FontFamily::Monospace)),
     ]
     .into();
-    ctx.set_style(style);
+    // Pin the theme to the app's choice instead of following the OS
+    // (egui's default `System`), and give both theme slots the same style:
+    // `set_style` alone only fills the active slot, so an OS theme reported
+    // after the first frame switched egui to the other slot's default colors
+    // under our panel fills (mixed dark / light on first start).
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+    let style = std::sync::Arc::new(style);
+    ctx.set_style_of(egui::Theme::Dark, style.clone());
+    ctx.set_style_of(egui::Theme::Light, style);
 }
 
 pub fn record_color(p: &Palette, kind: RecordKind) -> Color32 {
@@ -142,5 +150,29 @@ pub fn flow_color(p: &Palette, state: &FlowState) -> Color32 {
         FlowState::Starting | FlowState::Paused => p.warn,
         FlowState::Failed(_) => p.err,
         FlowState::Idle => p.text_dim,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The OS theme arrives with the first frames' input; it must not
+    /// replace the app's colors (first start showed dark panels with
+    /// light widgets when the OS theme differed).
+    #[test]
+    fn os_theme_does_not_override_the_app_theme() {
+        let fonts = crate::fonts::FontSettings::default();
+        for dark in [true, false] {
+            for os in [egui::Theme::Dark, egui::Theme::Light] {
+                let ctx = egui::Context::default();
+                apply(&ctx, dark, &fonts);
+                let input = egui::RawInput { system_theme: Some(os), ..Default::default() };
+                let _ = ctx.run(input, |_| {});
+                let v = ctx.style().visuals.clone();
+                assert_eq!(v.dark_mode, dark, "app dark={dark}, OS {os:?}");
+                assert_eq!(v.panel_fill, palette_for(dark).panel, "app dark={dark}, OS {os:?}");
+            }
+        }
     }
 }
