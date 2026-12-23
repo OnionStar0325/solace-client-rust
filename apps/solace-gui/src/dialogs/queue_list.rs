@@ -65,8 +65,11 @@ impl QueueListDialog {
         }
     }
 
-    pub fn count_when_loaded(&mut self) {
+    /// Screenshot helper: count consumers once loaded, show names matching
+    /// `filter`.
+    pub fn count_when_loaded(&mut self, filter: String) {
         self.auto_count = true;
+        self.filter = filter;
     }
 
     pub fn open(&mut self, target: QueueTarget, connector: Arc<dyn Connector>, info: ConnectionInfo, notify: Notify) {

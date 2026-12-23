@@ -8,6 +8,9 @@ pub const ROW_PAD: f32 = 6.0;
 pub const GAP: f32 = 8.0;
 pub const FIELD_W: f32 = 260.0;
 pub const FIELD_W_SHORT: f32 = 160.0;
+/// Queue / topic fields of the toolbars.
+pub const QUEUE_W: f32 = 520.0;
+pub const QUEUE_W_SHORT: f32 = 320.0;
 pub const LIST_HEADER_W: f32 = 340.0;
 
 #[derive(Debug, Clone, Copy)]

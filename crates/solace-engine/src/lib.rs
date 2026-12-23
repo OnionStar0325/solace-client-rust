@@ -16,7 +16,7 @@ pub mod topic;
 
 pub use backend::{create_connector, BackendKind, Connection, Connector, FlowHandle};
 pub use model::*;
-pub use session::{Notify, SessionConfig, SessionEvent, SessionHandle, SpoolRow};
+pub use session::{BatchHandle, Notify, SessionConfig, SessionEvent, SessionHandle, SpoolRow};
 pub use solace_semp::QueueInfo;
 pub use collect::{CollectFormat, CollectInfo, CollectStats};
 pub use topic::Subscription;

@@ -2757,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "solace-cli"
-version = "0.2.1-rc.3"
+version = "0.2.1-rc.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2774,7 +2774,7 @@ dependencies = [
 
 [[package]]
 name = "solace-core"
-version = "0.2.1-rc.3"
+version = "0.2.1-rc.4"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2790,7 +2790,7 @@ dependencies = [
 
 [[package]]
 name = "solace-engine"
-version = "0.2.1-rc.3"
+version = "0.2.1-rc.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2808,7 +2808,7 @@ dependencies = [
 
 [[package]]
 name = "solace-gui"
-version = "0.2.1-rc.3"
+version = "0.2.1-rc.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2831,7 +2831,7 @@ dependencies = [
 
 [[package]]
 name = "solace-i18n"
-version = "0.2.1-rc.3"
+version = "0.2.1-rc.4"
 dependencies = [
  "regex",
  "serde_json",
@@ -2840,7 +2840,7 @@ dependencies = [
 
 [[package]]
 name = "solace-semp"
-version = "0.2.1-rc.3"
+version = "0.2.1-rc.4"
 dependencies = [
  "anyhow",
  "serde",
@@ -2851,7 +2851,7 @@ dependencies = [
 
 [[package]]
 name = "solclient"
-version = "0.2.1-rc.3"
+version = "0.2.1-rc.4"
 dependencies = [
  "libloading",
  "thiserror 2.0.21",

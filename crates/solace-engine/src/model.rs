@@ -91,6 +91,13 @@ pub struct RequestSpec {
     pub timeout: Duration,
 }
 
+/// One outgoing message: publish (optionally waiting for a reply) or request.
+#[derive(Debug, Clone)]
+pub enum Outgoing {
+    Send(SendSpec),
+    Request(RequestSpec),
+}
+
 /// Message delivered by a backend.
 #[derive(Debug, Clone)]
 pub struct InboundMessage {

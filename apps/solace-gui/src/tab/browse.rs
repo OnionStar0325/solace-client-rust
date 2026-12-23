@@ -18,7 +18,7 @@ use super::exchange::flow_label;
 use super::{dest_label, ViewAction};
 use crate::dialogs::queue_list::QueueTarget;
 use crate::dialogs::collect::CollectDialog;
-use crate::message_log::{LogStore, MessageLog};
+use crate::message_log::{LogAction, LogStore, MessageLog};
 use crate::{theme, widgets};
 use solace_i18n::tr;
 
@@ -140,7 +140,7 @@ impl BrowseView {
                 DestKind::Queue => {
                     ui.add_enabled(
                         !busy,
-                        egui::TextEdit::singleline(&mut self.queue).desired_width(theme::FIELD_W).hint_text(tr!("browse.queue_hint")),
+                        egui::TextEdit::singleline(&mut self.queue).desired_width(theme::QUEUE_W).hint_text(tr!("browse.queue_hint")),
                     );
                     if ui.add_enabled(!busy, egui::Button::new("…")).on_hover_text(tr!("common.pick_queue")).clicked() {
                         action = ViewAction::PickQueue(QueueTarget::BrowseQueue);
@@ -150,7 +150,7 @@ impl BrowseView {
                     ui.add_enabled(
                         !busy,
                         egui::TextEdit::singleline(&mut self.topics)
-                            .desired_width(theme::FIELD_W + 60.0)
+                            .desired_width(theme::QUEUE_W)
                             .hint_text(tr!("browse.topics_hint")),
                     )
                     .on_hover_text(tr!("browse.topics_hover"));
@@ -227,26 +227,26 @@ impl BrowseView {
                     hover.push('\n');
                     hover.push_str(&tr!("browse.collector_errors", n = errors, error = e));
                 }
-                ui.label(RichText::new(text).small().color(color)).on_hover_text(hover);
+                ui.add(egui::Label::new(RichText::new(text).small().color(color)).extend()).on_hover_text(hover);
             }
             if !self.collectors.is_empty() {
                 // Counters change without session events: keep them fresh.
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
             }
             let stats = handle.stats(FlowKind::Browse);
-            ui.label(
-                RichText::new(tr!(
-                    "browse.stats",
-                    received = stats.received.load(Ordering::Relaxed),
-                    excluded = stats.excluded.load(Ordering::Relaxed)
-                ))
-                .small()
-                .color(p.text_dim),
-            );
+            let stats = RichText::new(tr!(
+                "browse.stats",
+                received = stats.received.load(Ordering::Relaxed),
+                excluded = stats.excluded.load(Ordering::Relaxed)
+            ));
+            // Moves to the next row as a whole instead of breaking inside.
+            ui.add(egui::Label::new(stats.small().color(p.text_dim)).extend());
         });
 
         egui::CentralPanel::default().frame(egui::Frame::new()).show_inside(ui, |ui| {
-            self.log.ui(ui, false);
+            if let LogAction::AddToList(body) = self.log.ui(ui, false) {
+                action = ViewAction::AddToSendList(body);
+            }
         });
         action
     }

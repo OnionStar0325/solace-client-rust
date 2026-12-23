@@ -69,7 +69,7 @@ pub struct Target {
 pub enum Command {
     /// Send messages of a template file (`{"Message": [...]}`).
     Send(SendArgs),
-    /// Request/reply: send one message and print the reply.
+    /// Request/reply: send one message (variables are filled in) and print the reply.
     Request(RequestArgs),
     /// Browse a queue without removing messages.
     Browse(FlowArgs),
@@ -125,6 +125,8 @@ pub struct SendArgs {
 pub struct RequestArgs {
     #[command(flatten)]
     pub target: Target,
+    /// Values for ${1}, ${2}, ...
+    pub inputs: Vec<String>,
     /// Request topic.
     #[arg(long, short = 't', conflicts_with = "queue")]
     pub topic: Option<String>,
@@ -303,6 +305,18 @@ mod tests {
         }
         assert!(Cli::try_parse_from(os(&["x", "send", "-f", "t", "-q", "Q", "-t", "T"])).is_err());
         assert!(Cli::try_parse_from(os(&["x", "send", "-f", "t", "--reply-queue", "R", "--reply-topic", "T"])).is_err());
+    }
+
+    #[test]
+    fn request_takes_variable_values() {
+        let cli = Cli::try_parse_from(os(&["x", "request", "-t", "a/b", "-m", "${1}-${2}", "A", "B"])).unwrap();
+        match cli.command {
+            Command::Request(r) => {
+                assert_eq!(r.message.as_deref(), Some("${1}-${2}"));
+                assert_eq!(r.inputs, vec!["A", "B"]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

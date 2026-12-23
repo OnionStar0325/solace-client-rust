@@ -112,6 +112,63 @@ fn send_browse_consume_roundtrip() {
     assert!(records(&ev, RecordKind::Browsed).is_empty(), "queue not empty after consume");
 }
 
+fn publish(destination: Destination, body: String, reply: Option<ReplySpec>) -> Outgoing {
+    Outgoing::Send(SendSpec { destination, payload: body, encoding: PayloadEncoding::SdtStream, persistent: true, reply })
+}
+
+/// Results of a batch: ok flag of every message that was sent.
+fn batch_results(h: &SessionHandle, batch: &BatchHandle) -> Vec<bool> {
+    let first = batch.first_ticket();
+    let ev = collect(h, Duration::from_secs(60), |e| matches!(e, SessionEvent::BatchFinished { first_ticket } if *first_ticket == first));
+    assert!(matches!(ev.last(), Some(SessionEvent::BatchFinished { .. })), "batch did not finish");
+    ev.iter()
+        .filter_map(|e| match e {
+            SessionEvent::SendFinished { ok, .. } => Some(*ok),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A batch arrives complete and in order; a missing reply stops it and the
+/// messages after it never reach the queue.
+#[test]
+fn batch_order_and_stop_at_missing_reply() {
+    let Some(info) = info() else { return };
+    let queue = Destination::queue(info.queue_name.clone());
+    let h = spawn(&info);
+    let consumed = |n: usize| {
+        h.start_flow(FlowKind::Consume, info.queue_name.clone());
+        let mut bodies = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while bodies.len() < n && Instant::now() < deadline {
+            let ev = collect(&h, Duration::from_millis(200), |_| false);
+            bodies.extend(records(&ev, RecordKind::Received).iter().map(|r| r.content.clone()));
+        }
+        // Anything beyond the expected messages.
+        let ev = collect(&h, Duration::from_secs(1), |_| false);
+        bodies.extend(records(&ev, RecordKind::Received).iter().map(|r| r.content.clone()));
+        h.stop_flow(FlowKind::Consume);
+        bodies
+    };
+
+    let started = Instant::now();
+    let messages: Vec<_> = (0..500).map(|i| publish(queue.clone(), format!("batch {i} 한글"), None)).collect();
+    let batch = h.send_batch(messages.into_iter());
+    assert_eq!(batch_results(&h, &batch), vec![true; 500]);
+    eprintln!("batch of 500 sent in {:?}", started.elapsed());
+    assert_eq!(consumed(500), (0..500).map(|i| format!("batch {i} 한글")).collect::<Vec<_>>());
+
+    let nobody = ReplySpec { destination: Destination::topic(format!("it/reply/{}", uuid_like())), timeout: Duration::from_millis(500) };
+    let messages = vec![
+        publish(queue.clone(), "before".into(), None),
+        publish(Destination::topic("it/nobody/listens"), "no reply".into(), Some(nobody)),
+        publish(queue, "after".into(), None),
+    ];
+    let batch = h.send_batch(messages.into_iter());
+    assert_eq!(batch_results(&h, &batch), [true, false]);
+    assert_eq!(consumed(1), ["before"]);
+}
+
 /// Needs a replier subscribed to `SOLACE_IT_REQUEST_TOPIC` (e.g. `it/request/>`
 /// subscription; the test publishes to `it/request/session`).
 #[test]

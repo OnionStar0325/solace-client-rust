@@ -188,9 +188,10 @@ impl SolaceApp {
     /// clicking available). `SOLACE_GUI_DEBUG_OPEN` is a comma separated list:
     /// `settings`, `confirm` (reset confirmation as if the hosts changed),
     /// `font`, `stream` (browse stream view), `light`, `new[=search]`, and for
-    /// the last opened tab `collect`, `queues` (picker + consumer counts),
+    /// the last opened tab `collect`, `queues[=FILTER]` (picker + consumer counts),
     /// `send` (publish `SOLACE_GUI_DEBUG_BODY` to topic demo/orders/kr with
-    /// Listen reply on the reply queue), `search=TEXT`,
+    /// Listen reply on the reply queue), `sendlist` (sample send list, sent
+    /// to the profile queue), `search=TEXT`,
     /// `select` (newest message), `consume` (queue consume confirmation),
     /// `rename=TEXT` (edit the last tab name), `close` (close all tabs once a
     /// flow runs).
@@ -231,11 +232,12 @@ impl SolaceApp {
             }
             ("settings", _) => self.settings.open(self.config_path.as_deref()),
             ("collect", Some(tab)) => tab.debug_collect(preset.as_ref()),
-            ("queues", Some(tab)) => tab.debug_queues(),
+            ("queues", Some(tab)) => tab.debug_queues(arg),
             ("send", Some(tab)) => {
                 let body = std::env::var("SOLACE_GUI_DEBUG_BODY").unwrap_or_else(|_| arg.to_string());
                 tab.debug_send(&body);
             }
+            ("sendlist", Some(tab)) => tab.debug_send_list(),
             ("search", Some(tab)) => tab.debug_search(arg),
             ("select", Some(tab)) => tab.debug_select(),
             ("consume", Some(tab)) => tab.debug_consume(),

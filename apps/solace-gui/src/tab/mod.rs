@@ -4,6 +4,7 @@
 
 mod browse;
 mod exchange;
+mod send_list;
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -70,6 +71,8 @@ pub struct Shared<'a> {
 pub enum ViewAction {
     None,
     PickQueue(QueueTarget),
+    /// Add a message body to the send list of the exchange view.
+    AddToSendList(String),
 }
 
 pub struct SessionTab {
@@ -88,8 +91,9 @@ pub struct SessionTab {
     queues: QueueListDialog,
     unseen: [usize; 2],
     auto_browse: bool,
-    /// Screenshot helper: open the queue picker once browsing runs.
-    debug_queues: bool,
+    /// Screenshot helper: open the queue picker with this name filter once
+    /// browsing runs.
+    debug_queues: Option<String>,
 }
 
 impl SessionTab {
@@ -119,7 +123,7 @@ impl SessionTab {
             mode,
             unseen: [0; 2],
             auto_browse: mode == Mode::Browse,
-            debug_queues: false,
+            debug_queues: None,
         }
     }
 
@@ -165,7 +169,7 @@ impl SessionTab {
             .filter(|t| !t.is_empty() && t != self.info.display_name());
     }
 
-    /// Running receive / browse flows, as text for the close confirmation.
+    /// Running receive / browse flows and list sends, as text for the close confirmation.
     pub fn activity(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(source) = self.exchange.receiving() {
@@ -173,6 +177,9 @@ impl SessionTab {
         }
         if let Some(source) = self.browse.browsing() {
             out.push(tr!("close.browsing", source = source));
+        }
+        if let Some((done, total)) = self.exchange.send_list_progress() {
+            out.push(tr!("close.sending", done = done, total = total));
         }
         out
     }
@@ -226,7 +233,8 @@ impl SessionTab {
                         self.unseen[idx] += 1;
                     }
                 }
-                SessionEvent::SendFinished { ticket, .. } => self.exchange.on_send_finished(ticket),
+                SessionEvent::SendFinished { ticket, ok } => self.exchange.on_send_finished(ticket, ok),
+                SessionEvent::BatchFinished { first_ticket } => self.exchange.on_batch_finished(first_ticket),
                 SessionEvent::SpoolStarted { files } => self.browse.on_spool_started(files),
                 SessionEvent::Spooled { rows } => {
                     if self.mode != Mode::Browse {
@@ -257,10 +265,17 @@ impl SessionTab {
         self.header(ui);
         let action = match self.mode {
             Mode::Exchange => self.exchange.ui(ui, &self.handle, shared, self.state.is_connected()),
-            Mode::Browse => self.browse.ui(ui, &self.handle, self.state.is_connected()),
+            Mode::Browse => {
+                self.browse.log.add_to_list = Some(self.exchange.add_to_list());
+                self.browse.ui(ui, &self.handle, self.state.is_connected())
+            }
         };
-        if let ViewAction::PickQueue(target) = action {
-            self.queues.open(target, self.connector.clone(), self.info.clone(), self.notify.clone());
+        match action {
+            ViewAction::None => {}
+            ViewAction::PickQueue(target) => {
+                self.queues.open(target, self.connector.clone(), self.info.clone(), self.notify.clone());
+            }
+            ViewAction::AddToSendList(body) => self.exchange.add_to_send_list(body),
         }
     }
 
@@ -268,10 +283,9 @@ impl SessionTab {
     /// Floating windows owned by this tab. Returns a collector preset the
     /// user asked to save to the configuration file.
     pub fn windows(&mut self, ctx: &egui::Context, config: &AppConfig) -> Option<CollectorConfig> {
-        if self.debug_queues && self.browse.running() {
-            self.debug_queues = false;
+        if let Some(filter) = self.debug_queues.take_if(|_| self.browse.running()) {
             self.queues.open(QueueTarget::BrowseQueue, self.connector.clone(), self.info.clone(), self.notify.clone());
-            self.queues.count_when_loaded();
+            self.queues.count_when_loaded(filter);
         }
         let title = self.title().to_string();
         if let Some((target, queue)) = self.queues.show(ctx, &title) {
@@ -301,13 +315,18 @@ impl SessionTab {
 
     /// Screenshot helper: queue picker with consumer counts (opened once
     /// the browse flow runs, so it is counted).
-    pub fn debug_queues(&mut self) {
-        self.debug_queues = true;
+    pub fn debug_queues(&mut self, filter: &str) {
+        self.debug_queues = Some(filter.to_string());
     }
 
     /// Screenshot helper: publish `body` with Listen reply once connected.
     pub fn debug_send(&mut self, body: &str) {
         self.exchange.debug_send(body);
+    }
+
+    /// Screenshot helper: sample send list, sent once connected.
+    pub fn debug_send_list(&mut self) {
+        self.exchange.debug_send_list();
     }
 
     /// Screenshot helper: show the queue consume confirmation.

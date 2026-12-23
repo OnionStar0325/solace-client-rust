@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, text::LayoutJob, Align, FontId, Layout, RichText, Sense, TextFormat, TextStyle, Ui};
 use solace_core::SearchQuery;
-use solace_engine::{Record, SpoolRow};
+use solace_engine::{Record, RecordKind, SpoolRow};
 
 pub use store::LogStore;
 
@@ -41,6 +41,17 @@ pub enum LogAction {
     None,
     /// "Use as message": copy a record body into the send editor.
     UseContent(String),
+    /// "Add to send list": body of a record, as stored.
+    AddToList(String),
+}
+
+/// State of the "Add to send list" button.
+#[derive(Debug, Clone, Copy)]
+pub struct AddToList {
+    /// Items on the list (shown on the button).
+    pub count: usize,
+    /// `false`: no send destination entered.
+    pub enabled: bool,
 }
 
 pub struct MessageLog {
@@ -61,6 +72,8 @@ pub struct MessageLog {
     selected: Option<u64>,
     scroll_to: Option<u64>,
     pub auto_scroll: bool,
+    /// Offers "Add to send list" for messages; set before each [`Self::ui`].
+    pub add_to_list: Option<AddToList>,
     focus_search: bool,
     detail: DetailState,
     /// Last list scroll position: (offset, max offset).
@@ -105,6 +118,7 @@ impl MessageLog {
             selected: None,
             scroll_to: None,
             auto_scroll: true,
+            add_to_list: None,
             focus_search: false,
             detail: DetailState::Empty,
             last_scroll: None,
@@ -556,25 +570,8 @@ impl MessageLog {
         };
         let rec = &loaded.record;
         let mut action = LogAction::None;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(widgets::tag(rec.kind.label(), theme::record_color(p, rec.kind)));
-            ui.label(RichText::new(rec.time.format("%Y-%m-%d %H:%M:%S%.3f").to_string()).monospace());
-            if let Some(id) = rec.msg_id {
-                widgets::caption(ui, tr!("log.msg_id"));
-                ui.label(RichText::new(id.to_string()).monospace());
-            }
-            if let Some(c) = &rec.correlation_id {
-                widgets::caption(ui, tr!("log.correlation"));
-                ui.label(RichText::new(c).monospace());
-            }
-            if !rec.destination.is_empty() {
-                widgets::caption(ui, tr!("log.destination"));
-                ui.label(RichText::new(&rec.destination).monospace());
-            }
-            widgets::caption(ui, &tr!("log.bytes", n = rec.size));
-            if loaded.formatted_now {
-                widgets::caption(ui, tr!("log.formatted_for_view"));
-            }
+        ui.horizontal(|ui| {
+            // Buttons first: the labels wrap in the width that is left.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button(tr!("common.copy")).on_hover_text(tr!("log.copy_hover")).clicked() {
                     ui.ctx().copy_text(loaded.text.clone());
@@ -582,6 +579,36 @@ impl MessageLog {
                 if allow_use && ui.button(tr!("log.use_as_message")).clicked() {
                     action = LogAction::UseContent(loaded.text.clone());
                 }
+                let is_message = !matches!(rec.kind, RecordKind::Info | RecordKind::Error);
+                if let Some(add) = self.add_to_list.filter(|_| is_message) {
+                    if widgets::button(ui, &tr!("send_list.add_count", n = add.count), add.enabled)
+                        .on_hover_text(tr!("send_list.add_log_hover"))
+                        .on_disabled_hover_text(tr!("send_list.need_destination"))
+                        .clicked()
+                    {
+                        action = LogAction::AddToList(rec.content.clone());
+                    }
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| {
+                    ui.label(widgets::tag(rec.kind.label(), theme::record_color(p, rec.kind)));
+                    ui.label(RichText::new(rec.time.format("%Y-%m-%d %H:%M:%S%.3f").to_string()).monospace());
+                    if let Some(id) = rec.msg_id {
+                        widgets::caption(ui, tr!("log.msg_id"));
+                        ui.label(RichText::new(id.to_string()).monospace());
+                    }
+                    if let Some(c) = &rec.correlation_id {
+                        widgets::caption(ui, tr!("log.correlation"));
+                        ui.label(RichText::new(c).monospace());
+                    }
+                    if !rec.destination.is_empty() {
+                        widgets::caption(ui, tr!("log.destination"));
+                        ui.label(RichText::new(&rec.destination).monospace());
+                    }
+                    ui.add(egui::Label::new(RichText::new(tr!("log.bytes", n = rec.size)).color(p.text_dim)).extend());
+                    if loaded.formatted_now {
+                        widgets::caption(ui, tr!("log.formatted_for_view"));
+                    }
+                });
             });
         });
         let shown = if *show_all { loaded.text.as_str() } else { detail::display_prefix(&loaded.text, detail::DISPLAY_LIMIT) };

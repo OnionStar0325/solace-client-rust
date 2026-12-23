@@ -309,8 +309,8 @@ solace-client --mock</code></pre>
 </ul>
 
 <h3 id="exchange"><span class="en">Send / Receive</span><span class="ko">송신 / 수신</span></h3>
-<figure class="en"><img src="img/en/exchange.png" alt="Send / Receive"><figcaption>Publish to a topic with Listen reply; the reply is selected in the log.</figcaption></figure>
-<figure class="ko"><img src="img/ko/exchange.png" alt="송신 / 수신"><figcaption>토픽에 발행 + 응답 대기. 로그에서 응답 선택.</figcaption></figure>
+<figure class="en"><img src="img/en/exchange.png" alt="Send / Receive"><figcaption>Publish to a topic with Listen reply; the reply is selected in the log. Right: the send list after Send all.</figcaption></figure>
+<figure class="ko"><img src="img/ko/exchange.png" alt="송신 / 수신"><figcaption>토픽에 발행 + 응답 대기. 로그에서 응답 선택. 오른쪽: 모두 전송을 마친 송신 목록.</figcaption></figure>
 <ul class="en">
   <li>Destination: Queue or Topic, <b>…</b> picks a queue (SEMP).</li>
   <li><b>Publish</b> (Persistent on/off) or <b>Request</b> (waits for the reply, <code>RequestTimeoutMs</code>).</li>
@@ -320,7 +320,11 @@ solace-client --mock</code></pre>
   <li>Queue receive asks first: consuming starts only after <b>OK</b> in the "Consume from queue" dialog.</li>
   <li>Editor: <b>Send</b> / <kbd>Ctrl+Enter</kbd>, <b>Format JSON</b>, <b>Remove escapes</b>, history <kbd>Alt+↑/↓</kbd>, aliases expand on word + <kbd>Space</kbd>.</li>
   <li>Variables expand on send: <code>${TimeKey}</code>, <code>$[1,2,3]</code>.</li>
-  <li>Log rows: SENT, REPLY, RECV, INFO, ERROR. Detail pane: <b>Copy</b>, <b>Use as message</b>.</li>
+  <li>Log rows: SENT, REPLY, RECV, INFO, ERROR. Detail pane: <b>Copy</b>, <b>Use as message</b>, <b>Add to send list</b>.</li>
+  <li><b>Send list</b> (right of the editor): keeps messages with their destination and options. Fill it with <b>Add to list</b>, from a log (also in Browse mode) or with <b>Import…</b> (JSON array or JSON Lines).</li>
+  <li><b>Load</b> or a double-click puts a row back into the editor; <b>Update</b> replaces the selected row with the editor content.</li>
+  <li><b>Send all</b> sends the rows in order and stops at the first failure (a missing reply counts). Rows stay and show their result; <b>Send rest</b> sends only what was not sent.</li>
+  <li>The list is in memory only and is gone when the tab closes. <b>Export…</b> saves it as plain text (<code>.jsonl</code> = one message per line, otherwise a JSON array).</li>
 </ul>
 <ul class="ko">
   <li>대상: 큐 또는 토픽. <b>…</b>: 큐 선택(SEMP).</li>
@@ -331,7 +335,11 @@ solace-client --mock</code></pre>
   <li>큐 수신은 먼저 확인: "큐 소비 확인" 창에서 <b>확인</b>을 눌러야 소비 시작.</li>
   <li>편집기: <b>전송</b> / <kbd>Ctrl+Enter</kbd>, <b>JSON 포맷</b>, <b>이스케이프 제거</b>, 히스토리 <kbd>Alt+↑/↓</kbd>, 별칭은 단어 + <kbd>Space</kbd>로 치환.</li>
   <li>전송 시 변수 치환: <code>${TimeKey}</code>, <code>$[1,2,3]</code>.</li>
-  <li>로그 종류: SENT, REPLY, RECV, INFO, ERROR. 상세 창: <b>복사</b>, <b>메시지로 사용</b>.</li>
+  <li>로그 종류: SENT, REPLY, RECV, INFO, ERROR. 상세 창: <b>복사</b>, <b>메시지로 사용</b>, <b>송신 목록에 추가</b>.</li>
+  <li><b>송신 목록</b>(편집기 오른쪽): 메시지를 대상·옵션과 함께 보관. <b>목록에 추가</b>, 로그(브라우즈 모드 포함), <b>가져오기…</b>(JSON 배열 또는 JSON Lines)로 담기.</li>
+  <li><b>불러오기</b> 또는 더블클릭: 행을 편집기로 복원. <b>갱신</b>: 선택한 행을 편집기 내용으로 교체.</li>
+  <li><b>모두 전송</b>: 순서대로 전송, 첫 실패에서 중단(응답 없음도 실패). 행은 남고 결과 표시. <b>나머지 전송</b>: 보내지 못한 것만 전송.</li>
+  <li>목록은 메모리에만 있고 탭을 닫으면 사라짐. <b>내보내기…</b>: 평문 저장(<code>.jsonl</code> = 한 줄에 한 건, 그 외 = JSON 배열).</li>
 </ul>
 
 <h3 id="browse"><span class="en">Browse: list</span><span class="ko">브라우즈: 목록</span></h3>
@@ -407,8 +415,8 @@ solace-client --mock</code></pre>
 </ul>
 
 <h3 id="collect"><span class="en">Collectors</span><span class="ko">수집 필터</span></h3>
-<figure class="en"><img src="img/en/collect.png" alt="Collectors"><figcaption>Preset "bulk-orders" running: 100 matched, 100 written to SQLite.</figcaption></figure>
-<figure class="ko"><img src="img/ko/collect.png" alt="수집 필터"><figcaption>프리셋 "bulk-orders" 실행 중: 100건 일치, SQLite에 100건 기록.</figcaption></figure>
+<figure class="en"><img src="img/en/collect.png" alt="Collectors"><figcaption>Preset "bulk-orders" running, stored in SQLite. The toolbar behind the dialog shows the matched / written counts.</figcaption></figure>
+<figure class="ko"><img src="img/ko/collect.png" alt="수집 필터"><figcaption>프리셋 "bulk-orders" 실행 중, SQLite에 저장. 일치 / 기록 건수는 창 뒤의 도구 모음에 표시.</figcaption></figure>
 <ul class="en">
   <li><b>Collect…</b> in the Browse toolbar: load a preset or enter patterns + output file.</li>
   <li>Patterns: regex, one per line; matches if any pattern matches. Applied after Exclude, on the body as received.</li>
@@ -431,8 +439,8 @@ solace-client --mock</code></pre>
 </ul>
 
 <h3 id="queues"><span class="en">Queue picker</span><span class="ko">큐 선택</span></h3>
-<figure class="en"><img src="img/en/queues.png" alt="Queue picker"><figcaption>Queue list with consumer / browser counts (IT/QUEUE has 1 browser: this tab).</figcaption></figure>
-<figure class="ko"><img src="img/ko/queues.png" alt="큐 선택"><figcaption>컨슈머 / 브라우저 수가 표시된 큐 목록(IT/QUEUE 브라우저 1 = 이 탭).</figcaption></figure>
+<figure class="en"><img src="img/en/queues.png" alt="Queue picker"><figcaption>Queue list filtered by "QUEUE", with consumer / browser counts (IT/QUEUE has 1 browser: this tab).</figcaption></figure>
+<figure class="ko"><img src="img/ko/queues.png" alt="큐 선택"><figcaption>"QUEUE"로 필터한 큐 목록과 컨슈머 / 브라우저 수(IT/QUEUE 브라우저 1 = 이 탭).</figcaption></figure>
 <ul class="en">
   <li>Opened by <b>…</b> next to a queue field. Needs <code>SEMPHostName</code>.</li>
   <li>List: one paged SEMP v2 request. Filter by name, double-click to select.</li>
@@ -573,7 +581,7 @@ solace-client --mock</code></pre>
 
 <h3><span class="en">Send (dry run) and request</span><span class="ko">전송(드라이 런)과 요청</span></h3>
 <figure><img src="img/cli/send-dry-run.png" alt="solace-cli send --dry-run"><figcaption><span class="en">Template <code>{"Message": [...]}</code>; <code>${1}</code> = first argument, <code>$[1,2,3]</code> = random digit. Without <code>-y</code> each message asks: Enter send, k skip, a all, q quit.</span><span class="ko">템플릿 <code>{"Message": [...]}</code>. <code>${1}</code> = 첫 인자, <code>$[1,2,3]</code> = 무작위 숫자. <code>-y</code> 없으면 메시지마다 확인: Enter 전송, k 건너뛰기, a 모두 전송, q 종료.</span></figcaption></figure>
-<figure><img src="img/cli/request.png" alt="solace-cli request"></figure>
+<figure><img src="img/cli/request.png" alt="solace-cli request"><figcaption><span class="en">Variables are filled in as with <code>send</code>; <code>${1}</code> = first argument. Use single quotes so the shell leaves them alone.</span><span class="ko"><code>send</code>처럼 변수 치환. <code>${1}</code> = 첫 번째 인자. 셸이 먼저 치환하지 않도록 작은따옴표 사용.</span></figcaption></figure>
 
 <h3><span class="en">Browse and receive</span><span class="ko">브라우즈와 수신</span></h3>
 <figure><img src="img/cli/browse.png" alt="solace-cli browse"></figure>

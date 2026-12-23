@@ -32,7 +32,7 @@ apps/
   solace-gui      데스크톱 GUI (bin: solace-client)
     theme.rs / widgets.rs   디자인 토큰 + 공용 위젯 (모든 화면이 공유 → UI 통일)
     message_log.rs          두 모드가 같이 쓰는 메시지 로그 컴포넌트
-    tab/                    세션 탭, exchange(송/수신) 뷰, browse 뷰
+    tab/                    세션 탭, exchange(송/수신) 뷰, 송신 목록, browse 뷰
     dialogs/                새 세션, 큐 선택(SEMP)
 examples/                   connectioninfo.json, aliases.yaml, 템플릿 예시
 assets/                     앱 아이콘 (원본 SolaceClient의 icon.ico, MIT — assets/README.md)
@@ -161,6 +161,13 @@ solace-client --mock                # 브로커 없이 체험
 - **송신 / 수신 모드**: 큐/토픽, 발행/요청, Persistent, 인코딩(SDT 스트림 = 원본 호환 / 바이너리),
   응답 대기(응답 대상 큐/토픽), 수신(큐 소비 또는 토픽 구독),
   편집기(JSON 포맷, 이스케이프 제거, 별칭 확장, 히스토리 Alt+↑/↓, Ctrl+Enter 전송).
+- **송신 목록** (송신 / 수신 모드, 편집기 오른쪽): 여러 메시지를 본문 + 대상 + 전송 옵션 단위로 담아 두고 다시 불러오거나 한꺼번에 보냅니다.
+  - 담기: 편집기의 *목록에 추가*, 로그 상세 창의 *송신 목록에 추가*(브라우즈 모드 포함), *가져오기…*(JSON 배열 / JSON Lines).
+  - *불러오기* 또는 행 더블클릭: 본문·대상·옵션을 편집기로 복원. *갱신*: 선택한 행을 편집기 내용으로 교체.
+  - *모두 전송*: 순서대로 전송하고 실패(응답 대기 시간 초과 포함)하면 중단. 항목은 남고 결과가 행마다 표시됩니다.
+    중단된 뒤에는 *나머지 전송*으로 아직 보내지 못한 항목만 보냅니다. `${TimeKey}`, `$[1,2,3]`은 항목을 보내는 시점에 치환됩니다.
+  - 목록은 탭마다 메모리에만 있습니다. 보관하려면 *내보내기…*로 저장하세요(`.jsonl` = 한 줄에 한 건, 그 외 = JSON 배열, 본문은 평문).
+  - 가져오기: 내보낸 항목은 저장된 대상과 옵션을 유지하고, 수집기 JSONL은 `payload`를, 그 외 JSON 값은 그대로 본문으로 써서 현재 대상과 옵션을 적용합니다.
 - **브라우즈 모드**: 소스 큐(비파괴 브라우징) 또는 토픽(구독 기반 실시간 모니터링, 쉼표로 여러 개, 와일드카드 `*` `>`),
   일시 정지/재개, 제외(Exclude) 패턴 on/off, JSON 포맷, 수신/제외 카운터, 스풀 보관(Keep spool).
   토픽 모니터링 중 **일시 정지**하면 구독을 해제하므로 그동안 발행된 메시지는 받지 않습니다.
@@ -265,6 +272,8 @@ solace-cli send -a Local -f tpl.json A B --yes            # 확인 없이 전송
 solace-cli send -a Local -f tpl.json A --listen-reply     # 응답 큐 대기
 solace-cli send -a Local -f tpl.json A --topic a/b/c --direct --dry-run
 solace-cli request -a Local --topic svc/echo -m '{"q":1}' --timeout 3000
+# 본문의 변수는 send와 같이 치환됩니다 (셸이 먼저 치환하지 않도록 작은따옴표 사용)
+solace-cli request -a Local --topic svc/echo -m '{"id":"${1}","time":"${TimeKey}","n":$[1,2,3]}' ORD-1
 solace-cli browse -a Local -q DEV/QUEUE -n 100 --output jsonl > dump.jsonl
 solace-cli browse -a Local --idle-timeout 5 --no-exclude --raw
 solace-cli consume -a Local -q DEV/QUEUE -n 10 --yes      # 메시지 삭제됨

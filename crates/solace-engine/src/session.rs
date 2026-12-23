@@ -14,7 +14,7 @@
 //! window instead of growing memory without limit (the .NET client appended
 //! every message to an unbounded RichTextBox / list).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -73,6 +73,9 @@ pub enum SessionEvent {
     Flow { kind: FlowKind, state: FlowState, queue: String },
     Record { target: LogTarget, record: Arc<Record> },
     SendFinished { ticket: u64, ok: bool },
+    /// A batch ended: all sent, stopped at the first failure, or stopped by
+    /// its [`BatchHandle`]. Follows the last `SendFinished` of the batch.
+    BatchFinished { first_ticket: u64 },
     /// A browse run started writing to this spool; following `Spooled` rows belong to it.
     SpoolStarted { files: Arc<SpoolFiles> },
     /// Batch of browse records already flushed to the spool (readable).
@@ -100,8 +103,34 @@ enum Command {
 }
 
 enum Job {
-    Send { ticket: u64, spec: SendSpec },
-    Request { ticket: u64, spec: RequestSpec },
+    One { ticket: u64, message: Outgoing },
+    /// Messages in order with consecutive tickets; ends at the first failure.
+    Batch { first_ticket: u64, messages: Box<dyn Iterator<Item = Outgoing> + Send>, stop: Arc<AtomicBool> },
+}
+
+/// A running [`SessionHandle::send_batch`]. Dropping it stops the batch.
+#[derive(Debug)]
+pub struct BatchHandle {
+    first_ticket: u64,
+    stop: Arc<AtomicBool>,
+}
+
+impl BatchHandle {
+    /// Ticket of the first message; message `i` has `first_ticket + i`.
+    pub fn first_ticket(&self) -> u64 {
+        self.first_ticket
+    }
+
+    /// Stop after the message being sent now.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for BatchHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 pub struct SessionHandle {
@@ -175,20 +204,32 @@ impl SessionHandle {
         &self.info
     }
 
-    fn ticket(&self) -> u64 {
-        self.next_ticket.fetch_add(1, Ordering::Relaxed)
-    }
-
     pub fn send(&self, spec: SendSpec) -> u64 {
-        let ticket = self.ticket();
-        let _ = self.cmd_tx.send(Command::Job(Job::Send { ticket, spec }));
-        ticket
+        self.send_one(Outgoing::Send(spec))
     }
 
     pub fn request(&self, spec: RequestSpec) -> u64 {
-        let ticket = self.ticket();
-        let _ = self.cmd_tx.send(Command::Job(Job::Request { ticket, spec }));
+        self.send_one(Outgoing::Request(spec))
+    }
+
+    pub fn send_one(&self, message: Outgoing) -> u64 {
+        let ticket = self.next_ticket.fetch_add(1, Ordering::Relaxed);
+        let _ = self.cmd_tx.send(Command::Job(Job::One { ticket, message }));
         ticket
+    }
+
+    /// Send `messages` one after the other and stop at the first failure (a
+    /// missing reply counts as one). The iterator runs on the sender thread,
+    /// so each message is built right before it is sent.
+    pub fn send_batch<I>(&self, messages: I) -> BatchHandle
+    where
+        I: ExactSizeIterator<Item = Outgoing> + Send + 'static,
+    {
+        let first_ticket = self.next_ticket.fetch_add(messages.len() as u64, Ordering::Relaxed);
+        let stop = Arc::new(AtomicBool::new(false));
+        let job = Job::Batch { first_ticket, messages: Box::new(messages), stop: stop.clone() };
+        let _ = self.cmd_tx.send(Command::Job(job));
+        BatchHandle { first_ticket, stop }
     }
 
     pub fn start_flow(&self, kind: FlowKind, queue: impl Into<String>) {
@@ -402,8 +443,9 @@ impl Control {
 
     fn reject_all(em: &Emitter, cmd_rx: Receiver<Command>, why: &str) {
         for cmd in cmd_rx.iter() {
-            let ticket = match cmd {
-                Command::Job(Job::Send { ticket, .. }) | Command::Job(Job::Request { ticket, .. }) => ticket,
+            let (ticket, batch) = match cmd {
+                Command::Job(Job::One { ticket, .. }) => (ticket, false),
+                Command::Job(Job::Batch { first_ticket, .. }) => (first_ticket, true),
                 Command::StartFlow { kind, source } => {
                     let queue = source.label();
                     em.emit(SessionEvent::Flow { kind, state: FlowState::Failed("not connected".into()), queue });
@@ -413,6 +455,9 @@ impl Control {
             };
             em.record(LogTarget::Exchange, Record::error(tr!("engine.not_connected", why = why)));
             em.emit(SessionEvent::SendFinished { ticket, ok: false });
+            if batch {
+                em.emit(SessionEvent::BatchFinished { first_ticket: ticket });
+            }
         }
     }
 
@@ -464,47 +509,57 @@ impl Control {
                     (s.to_owned(), false)
                 }
             };
+            // Sends one message and logs the result; `false` = failed.
+            let deliver = |message: Outgoing| -> bool {
+                let (destination, payload) = match &message {
+                    Outgoing::Send(s) => (&s.destination, &s.payload),
+                    Outgoing::Request(r) => (&r.destination, &r.payload),
+                };
+                em.record(LogTarget::Exchange, Record::new(RecordKind::Sent, destination.to_string(), payload.clone()));
+                let (record, ok) = match message {
+                    Outgoing::Send(spec) => match conn.send(&spec) {
+                        Ok(SendOutcome::Sent) => (Record::info(tr!("engine.done")), true),
+                        Ok(SendOutcome::Replied(m)) => {
+                            let (body, formatted) = fmt(&m.payload);
+                            (Record::from_inbound(RecordKind::Reply, &m, body, formatted), true)
+                        }
+                        Ok(SendOutcome::NoReply) => {
+                            let ms = spec.reply.as_ref().map_or(Duration::ZERO, |r| r.timeout).as_millis();
+                            (Record::error(tr!("engine.no_reply", ms = ms)), false)
+                        }
+                        Err(e) => (Record::error(tr!("engine.send_failed", error = format!("{e:#}"))), false),
+                    },
+                    Outgoing::Request(spec) => match conn.request(&spec) {
+                        Ok(m) => {
+                            let (body, formatted) = fmt(&m.payload);
+                            (Record::from_inbound(RecordKind::Reply, &m, body, formatted), true)
+                        }
+                        Err(e) => (Record::error(tr!("engine.request_failed", error = format!("{e:#}"))), false),
+                    },
+                };
+                em.record(LogTarget::Exchange, record);
+                ok
+            };
             for job in rx.iter() {
-                let (ticket, ok) = match job {
-                    Job::Send { ticket, spec } => {
-                        em.record(LogTarget::Exchange, Record::new(RecordKind::Sent, spec.destination.to_string(), spec.payload.clone()));
-                        let ok = match conn.send(&spec) {
-                            Ok(SendOutcome::Sent) => em.record(LogTarget::Exchange, Record::info(tr!("engine.done"))),
-                            Ok(SendOutcome::Replied(m)) => {
-                                let (body, formatted) = fmt(&m.payload);
-                                em.record(LogTarget::Exchange, Record::from_inbound(RecordKind::Reply, &m, body, formatted))
-                            }
-                            Ok(SendOutcome::NoReply) => {
-                                let ms = spec.reply.as_ref().map_or(Duration::ZERO, |r| r.timeout).as_millis();
-                                em.record(LogTarget::Exchange, Record::error(tr!("engine.no_reply", ms = ms)))
-                            }
-                            Err(e) => {
-                                em.record(LogTarget::Exchange, Record::error(tr!("engine.send_failed", error = format!("{e:#}"))));
-                                em.emit(SessionEvent::SendFinished { ticket, ok: false });
-                                continue;
-                            }
-                        };
-                        (ticket, ok)
+                let alive = match job {
+                    Job::One { ticket, message } => {
+                        let ok = deliver(message);
+                        em.emit(SessionEvent::SendFinished { ticket, ok })
                     }
-                    Job::Request { ticket, spec } => {
-                        em.record(LogTarget::Exchange, Record::new(RecordKind::Sent, spec.destination.to_string(), spec.payload.clone()));
-                        match conn.request(&spec) {
-                            Ok(m) => {
-                                let (body, formatted) = fmt(&m.payload);
-                                em.record(LogTarget::Exchange, Record::from_inbound(RecordKind::Reply, &m, body, formatted));
-                                (ticket, true)
+                    Job::Batch { first_ticket, messages, stop } => {
+                        for (ticket, message) in (first_ticket..).zip(messages) {
+                            if stop.load(Ordering::Relaxed) {
+                                break;
                             }
-                            Err(e) => {
-                                em.record(
-                                    LogTarget::Exchange,
-                                    Record::error(tr!("engine.request_failed", error = format!("{e:#}"))),
-                                );
-                                (ticket, false)
+                            let ok = deliver(message);
+                            if !em.emit(SessionEvent::SendFinished { ticket, ok }) || !ok {
+                                break;
                             }
                         }
+                        em.emit(SessionEvent::BatchFinished { first_ticket })
                     }
                 };
-                if !em.emit(SessionEvent::SendFinished { ticket, ok }) {
+                if !alive {
                     break;
                 }
             }
@@ -769,6 +824,64 @@ mod tests {
         }
         assert!(!dir.exists(), "spool directory must be deleted after the session ends");
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    fn queue_message(queue: &str, payload: &str) -> Outgoing {
+        Outgoing::Send(SendSpec {
+            destination: Destination::queue(queue),
+            payload: payload.into(),
+            encoding: PayloadEncoding::SdtStream,
+            persistent: true,
+            reply: None,
+        })
+    }
+
+    /// (ticket offset, ok) of every finished message of the batch.
+    fn batch_results(h: &SessionHandle, batch: &BatchHandle) -> Vec<(u64, bool)> {
+        let first = batch.first_ticket();
+        wait_for(h, |e| matches!(e, SessionEvent::BatchFinished { first_ticket } if *first_ticket == first))
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::SendFinished { ticket, ok } => Some((ticket - first, *ok)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn batch_sends_in_order_and_stops_at_the_first_failure() {
+        let info = ConnectionInfo { alias: "t".into(), ..Default::default() };
+        let h = SessionHandle::spawn(Arc::new(MockConnector::isolated()), info, Arc::new(|| {}));
+        wait_for(&h, |e| matches!(e, SessionEvent::State(ConnState::Connected)));
+
+        let all: Vec<_> = (0..20).map(|i| queue_message("DEV/QUEUE", &i.to_string())).collect();
+        let batch = h.send_batch(all.into_iter());
+        assert_eq!(batch_results(&h, &batch), (0..20).map(|i| (i, true)).collect::<Vec<_>>());
+
+        // The mock rejects an empty destination.
+        let bad = vec![queue_message("DEV/QUEUE", "a"), queue_message("", "b"), queue_message("DEV/QUEUE", "c")];
+        let batch = h.send_batch(bad.into_iter());
+        assert_eq!(batch_results(&h, &batch), [(0, true), (1, false)], "the third message is not sent");
+
+        // Tickets of a batch are not reused.
+        let next = h.send_one(queue_message("DEV/QUEUE", "d"));
+        assert_eq!(next, batch.first_ticket() + 3);
+        wait_for(&h, |e| matches!(e, SessionEvent::SendFinished { ticket, ok: true } if *ticket == next));
+    }
+
+    #[test]
+    fn stopped_batch_ends_after_the_current_message() {
+        let info = ConnectionInfo { alias: "t".into(), ..Default::default() };
+        let h = SessionHandle::spawn(Arc::new(MockConnector::isolated()), info, Arc::new(|| {}));
+        wait_for(&h, |e| matches!(e, SessionEvent::State(ConnState::Connected)));
+        let slow = (0..1_000).map(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            queue_message("DEV/QUEUE", "x")
+        });
+        let batch = h.send_batch(slow);
+        wait_for(&h, |e| matches!(e, SessionEvent::SendFinished { .. }));
+        batch.stop();
+        assert!(batch_results(&h, &batch).len() < 900, "stopped early");
     }
 
     /// Send to a topic; returns every event seen until the send finished.
