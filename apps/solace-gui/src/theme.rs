@@ -11,6 +11,8 @@ pub const FIELD_W_SHORT: f32 = 160.0;
 /// Queue / topic fields of the toolbars.
 pub const QUEUE_W: f32 = 520.0;
 pub const QUEUE_W_SHORT: f32 = 320.0;
+/// Room for the "…" button behind such a field.
+pub const PICK_W: f32 = 48.0;
 pub const LIST_HEADER_W: f32 = 340.0;
 
 #[derive(Debug, Clone, Copy)]

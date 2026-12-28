@@ -10,7 +10,9 @@
     "delete": "Delete",
     "show": "show",
     "format_json": "Format JSON",
-    "pick_queue": "Pick a queue (SEMP)"
+    "pick_queue": "Pick a queue (SEMP)",
+    "resize_width": "Drag to change the width (Tab, then ←/→)",
+    "resize_height": "Drag to change the height (Tab, then ↑/↓)"
   },
   "menu": {
     "file": "File",

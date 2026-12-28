@@ -23,6 +23,8 @@ use crate::{theme, widgets};
 use solace_i18n::tr;
 
 pub struct BrowseView {
+    /// Saved width of the source field.
+    width_id: egui::Id,
     /// Queue (browse, non-destructive) or topic subscriptions (live monitor).
     source_kind: DestKind,
     queue: String,
@@ -41,6 +43,7 @@ pub struct BrowseView {
 impl BrowseView {
     pub fn new(id: egui::Id, info: &ConnectionInfo, config: &AppConfig) -> Self {
         Self {
+            width_id: id.with("source-width"),
             source_kind: DestKind::Queue,
             queue: info.queue_name.clone(),
             topics: String::new(),
@@ -138,22 +141,14 @@ impl BrowseView {
             });
             match self.source_kind {
                 DestKind::Queue => {
-                    ui.add_enabled(
-                        !busy,
-                        egui::TextEdit::singleline(&mut self.queue).desired_width(theme::QUEUE_W).hint_text(tr!("browse.queue_hint")),
-                    );
+                    widgets::resizable_field(ui, self.width_id, !busy, theme::QUEUE_W, theme::PICK_W, &mut self.queue, tr!("browse.queue_hint"));
                     if ui.add_enabled(!busy, egui::Button::new("…")).on_hover_text(tr!("common.pick_queue")).clicked() {
                         action = ViewAction::PickQueue(QueueTarget::BrowseQueue);
                     }
                 }
                 DestKind::Topic => {
-                    ui.add_enabled(
-                        !busy,
-                        egui::TextEdit::singleline(&mut self.topics)
-                            .desired_width(theme::QUEUE_W)
-                            .hint_text(tr!("browse.topics_hint")),
-                    )
-                    .on_hover_text(tr!("browse.topics_hover"));
+                    widgets::resizable_field(ui, self.width_id, !busy, theme::QUEUE_W, theme::PICK_W, &mut self.topics, tr!("browse.topics_hint"))
+                        .on_hover_text(tr!("browse.topics_hover"));
                 }
             }
             match self.state {
@@ -196,6 +191,7 @@ impl BrowseView {
             widgets::atomic_checkbox(ui, &settings.format_json, tr!("common.format_json"));
             if let Some(files) = self.log.store().files() {
                 let mut keep = files.keep();
+                widgets::keep_on_row(ui, widgets::icon_text_width(ui, tr!("browse.keep_spool")));
                 if ui
                     .checkbox(&mut keep, tr!("browse.keep_spool"))
                     .on_hover_text(tr!(

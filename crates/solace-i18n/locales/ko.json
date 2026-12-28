@@ -10,7 +10,9 @@
     "delete": "삭제",
     "show": "표시",
     "format_json": "JSON 포맷",
-    "pick_queue": "큐 선택 (SEMP)"
+    "pick_queue": "큐 선택 (SEMP)",
+    "resize_width": "끌어서 너비 조절 (Tab으로 선택 후 ←/→)",
+    "resize_height": "끌어서 높이 조절 (Tab으로 선택 후 ↑/↓)"
   },
   "menu": {
     "file": "파일",

@@ -14,6 +14,15 @@ use crate::message_log::{AddToList, LogAction, LogStore, MessageLog};
 use crate::{theme, widgets};
 use solace_i18n::tr;
 
+/// Lowest height of the editor area.
+const EDITOR_MIN_H: f32 = 120.0;
+/// Lowest height of the message field in it.
+const FIELD_MIN_H: f32 = 64.0;
+/// Margin around the editor area.
+const EDITOR_MARGIN: i8 = 6;
+/// Kept free below the editor area: search bar, a few log rows, detail pane.
+const LOG_MIN_H: f32 = 200.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendMode {
     Publish,
@@ -36,6 +45,8 @@ pub struct ExchangeView {
     pending: Option<u64>,
     send_list: SendList,
     show_list: bool,
+    /// `EDITOR_MIN_H`, or more while the buttons wrap to several rows.
+    editor_min_h: f32,
     /// Receive source: queue (consume) or topic subscriptions.
     recv_kind: DestKind,
     consume_queue: String,
@@ -70,6 +81,7 @@ impl ExchangeView {
             pending: None,
             send_list: SendList::default(),
             show_list: true,
+            editor_min_h: EDITOR_MIN_H,
             recv_kind: DestKind::Queue,
             consume_queue: info.reply_queue_name.clone(),
             recv_topics: String::new(),
@@ -265,13 +277,17 @@ impl ExchangeView {
 
         widgets::toolbar(ui, |ui| {
             widgets::segmented(ui, &mut self.dest_kind, &[(DestKind::Queue, dest_label(DestKind::Queue)), (DestKind::Topic, dest_label(DestKind::Topic))]);
-            ui.add(egui::TextEdit::singleline(&mut self.dest).desired_width(theme::QUEUE_W).hint_text(tr!("exchange.destination_hint")));
+            widgets::resizable_field(ui, self.id.with("dest-width"), true, theme::QUEUE_W, theme::PICK_W, &mut self.dest, tr!("exchange.destination_hint"));
             if ui.button("…").on_hover_text(tr!("common.pick_queue")).clicked() {
                 action = ViewAction::PickQueue(QueueTarget::SendDestination);
             }
             ui.separator();
             widgets::segmented(ui, &mut self.send_mode, &[(SendMode::Publish, tr!("exchange.publish")), (SendMode::Request, tr!("exchange.request"))]);
+            widgets::keep_on_row(ui, widgets::icon_text_width(ui, tr!("exchange.persistent")));
             ui.add_enabled(self.send_mode == SendMode::Publish, egui::Checkbox::new(&mut self.persistent, tr!("exchange.persistent")));
+            // The box does not wrap by itself: text, arrow and padding.
+            let least = ui.spacing().combo_width + 2.0 * ui.spacing().button_padding.x;
+            widgets::keep_on_row(ui, widgets::icon_text_width(ui, encoding_label(self.encoding)).max(least));
             egui::ComboBox::from_id_salt(self.id.with("encoding"))
                 .selected_text(encoding_label(self.encoding))
                 .show_ui(ui, |ui| {
@@ -288,7 +304,7 @@ impl ExchangeView {
                 widgets::segmented(ui, &mut self.reply_kind, &[(DestKind::Queue, dest_label(DestKind::Queue)), (DestKind::Topic, dest_label(DestKind::Topic))]);
             });
             let hint = if self.reply_kind == DestKind::Queue { tr!("exchange.reply_queue_hint") } else { tr!("exchange.reply_topic_hint") };
-            ui.add_enabled(reply_on, egui::TextEdit::singleline(&mut self.reply_queue).desired_width(theme::QUEUE_W_SHORT).hint_text(hint))
+            widgets::resizable_field(ui, self.id.with("reply-width"), reply_on, theme::QUEUE_W_SHORT, theme::GAP, &mut self.reply_queue, hint)
                 .on_hover_text(tr!("exchange.reply_hover"));
             ui.separator();
             let running = matches!(self.consume_state, FlowState::Running | FlowState::Starting | FlowState::Paused);
@@ -296,25 +312,20 @@ impl ExchangeView {
             ui.add_enabled_ui(!running, |ui| {
                 widgets::segmented(ui, &mut self.recv_kind, &[(DestKind::Queue, dest_label(DestKind::Queue)), (DestKind::Topic, dest_label(DestKind::Topic))]);
             });
+            let recv_width = self.id.with("receive-width");
             let source = match self.recv_kind {
                 DestKind::Queue => {
-                    ui.add_enabled(
-                        !running,
-                        egui::TextEdit::singleline(&mut self.consume_queue).desired_width(theme::QUEUE_W_SHORT).hint_text(tr!("exchange.queue_hint")),
-                    );
+                    let hint = tr!("exchange.queue_hint");
+                    widgets::resizable_field(ui, recv_width, !running, theme::QUEUE_W_SHORT, theme::PICK_W, &mut self.consume_queue, hint);
                     if ui.add_enabled(!running, egui::Button::new("…")).on_hover_text(tr!("common.pick_queue")).clicked() {
                         action = ViewAction::PickQueue(QueueTarget::ConsumeQueue);
                     }
                     FlowSource::Queue(self.consume_queue.trim().to_string())
                 }
                 DestKind::Topic => {
-                    ui.add_enabled(
-                        !running,
-                        egui::TextEdit::singleline(&mut self.recv_topics)
-                            .desired_width(theme::QUEUE_W_SHORT)
-                            .hint_text(tr!("exchange.topics_hint")),
-                    )
-                    .on_hover_text(tr!("exchange.topics_hover"));
+                    let hint = tr!("exchange.topics_hint");
+                    widgets::resizable_field(ui, recv_width, !running, theme::QUEUE_W_SHORT, theme::PICK_W, &mut self.recv_topics, hint)
+                        .on_hover_text(tr!("exchange.topics_hover"));
                     FlowSource::topics_from(&self.recv_topics)
                 }
             };
@@ -336,12 +347,36 @@ impl ExchangeView {
 
         self.confirm_consume_ui(ui.ctx(), handle, connected);
 
-        egui::TopBottomPanel::top(self.id.with("editor-panel"))
+        // The list view and the editor alone each keep the height they were
+        // dragged to. The panel forgets it when a small window squeezes it, so
+        // it is stored separately (saved with the other panel sizes).
+        let panel_id = self.id.with(if self.show_list { "editor-panel-list" } else { "editor-panel" });
+        let height_id = panel_id.with("height");
+        let available = ui.available_rect_before_wrap();
+        let max_height = (available.height() - LOG_MIN_H).max(self.editor_min_h);
+        let divider = ui.ctx().read_response(panel_id.with("__resize"));
+        let dragging = divider.as_ref().is_some_and(|r| r.dragged());
+        if !dragging {
+            let mut height = ui
+                .data_mut(|d| d.get_persisted::<f32>(height_id))
+                .unwrap_or_else(|| (available.height() * 0.35).clamp(140.0, 320.0))
+                .clamp(self.editor_min_h, max_height);
+            let step = divider.as_ref().map_or(0.0, |r| widgets::arrow_resize(ui, r, Key::ArrowUp, Key::ArrowDown));
+            if step != 0.0 {
+                height = (height + step).clamp(self.editor_min_h, max_height);
+                ui.data_mut(|d| d.insert_persisted(height_id, height));
+            }
+            let rect = egui::Rect::from_min_size(available.min, egui::vec2(available.width(), height));
+            ui.data_mut(|d| d.insert_persisted(panel_id, egui::containers::panel::PanelState { rect }));
+        }
+        let panel = egui::TopBottomPanel::top(panel_id)
             .resizable(true)
-            .default_height((ui.available_height() * 0.35).clamp(140.0, 320.0))
-            .min_height(120.0)
-            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::same(6)))
+            .height_range(self.editor_min_h..=max_height)
+            .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::same(EDITOR_MARGIN)))
             .show_inside(ui, |ui| {
+                // The central panel does not claim its space; without this the
+                // area shrinks to its lowest height when the list is hidden.
+                ui.set_min_height(ui.available_height());
                 if self.show_list {
                     let width = ui.available_width();
                     egui::SidePanel::right(self.id.with("send-list-panel"))
@@ -358,6 +393,18 @@ impl ExchangeView {
                     .frame(egui::Frame::new().inner_margin(egui::Margin { right: gap, ..Default::default() }))
                     .show_inside(ui, |ui| self.editor_ui(ui, handle, shared, connected));
             });
+        if dragging {
+            ui.data_mut(|d| d.insert_persisted(height_id, panel.response.rect.height()));
+        }
+        if let Some(divider) = divider {
+            divider.widget_info(|| {
+                egui::WidgetInfo::slider(true, f64::from(panel.response.rect.height()), tr!("common.resize_height"))
+            });
+            if divider.has_focus() {
+                let rect = panel.response.rect;
+                ui.painter().hline(rect.x_range(), rect.bottom(), widgets::divider_stroke(ui, &divider));
+            }
+        }
 
         egui::CentralPanel::default().frame(egui::Frame::new()).show_inside(ui, |ui| {
             self.log.add_to_list = Some(self.add_to_list());
@@ -496,12 +543,22 @@ impl ExchangeView {
                 })
             });
 
+        let buttons_h = ui.cursor().top() - ui.max_rect().top();
+        let min_h = EDITOR_MIN_H.max(buttons_h + FIELD_MIN_H + 2.0 * f32::from(EDITOR_MARGIN));
+        if min_h != self.editor_min_h {
+            self.editor_min_h = min_h;
+            ui.ctx().request_repaint();
+        }
+
+        // The field fills the rest of the area; longer text scrolls inside.
+        let fill = egui::vec2(0.0, ui.available_height());
         egui::ScrollArea::vertical().id_salt(self.id.with("editor-scroll")).auto_shrink([false, false]).show(ui, |ui| {
             let output = egui::TextEdit::multiline(&mut self.editor)
                 .id(editor_id)
                 .code_editor()
                 .desired_width(f32::INFINITY)
-                .desired_rows(10)
+                .desired_rows(1)
+                .min_size(fill)
                 .hint_text(tr!("exchange.editor_hint"))
                 .show(ui);
             if alias_trigger && output.response.changed() {
@@ -778,10 +835,189 @@ mod tests {
             assert!((got - width).abs() < 10.0, "divider at {x}: list width {got}, expected {width}");
         }
         for y in [600.0, 300.0] {
-            let area = rect("editor-panel");
+            let area = rect("editor-panel-list");
             drag(egui::pos2(300.0, area.bottom()), egui::pos2(300.0, y));
-            let got = rect("editor-panel").bottom();
+            let got = rect("editor-panel-list").bottom();
             assert!((got - y).abs() < 10.0, "divider at {y}: editor area ends at {got}");
+        }
+    }
+
+    /// The message field reaches the bottom of its area in both views, each
+    /// view returns to the height it was dragged to, and the log stays usable.
+    #[test]
+    fn editor_field_fills_its_area_and_keeps_the_dragged_height() {
+        let info = ConnectionInfo { alias: "M".into(), host_name: "mock".into(), queue_name: "DEV/QUEUE".into(), ..Default::default() };
+        let handle = SessionHandle::spawn(Arc::new(solace_engine::backend::MockConnector::isolated()), info.clone(), Arc::new(|| {}));
+        let (config, aliases) = (solace_core::AppConfig::default(), solace_core::AliasList::default());
+        let shared = Shared { config: &config, aliases: &aliases };
+        let id = egui::Id::new("fill");
+        let mut view = ExchangeView::new(id, &info, 100);
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, true, &crate::fonts::FontSettings::default());
+        let frame = |view: &mut ExchangeView, size: egui::Vec2, events: Vec<Event>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+            let _ = ctx.run(egui::RawInput { screen_rect, events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
+                    view.ui(ui, &handle, &shared, true);
+                });
+            });
+        };
+        // Lays out, checks the field against its area, returns the area.
+        let area = |view: &mut ExchangeView, size: egui::Vec2| {
+            // Wrapped buttons change the lowest height a frame later.
+            for _ in 0..4 {
+                frame(view, size, vec![]);
+            }
+            let name = if view.show_list { "editor-panel-list" } else { "editor-panel" };
+            let panel = egui::containers::panel::PanelState::load(&ctx, id.with(name)).unwrap().rect;
+            let field = ctx.read_response(id.with("editor")).unwrap();
+            let seen = field.interact_rect;
+            let what = format!("{size:?}, list {}, {} chars: field {seen:?} in {panel:?}", view.show_list, view.editor.len());
+            assert!((panel.bottom() - 6.0 - seen.bottom()).abs() < 1.0, "reaches the bottom: {what}");
+            assert!(seen.height() >= FIELD_MIN_H - 1.0, "room to type: {what}");
+            assert!(panel.contains_rect(seen), "stays inside: {what}");
+            if view.editor.is_empty() {
+                assert!((field.rect.height() - seen.height()).abs() < 1.0, "nothing to scroll: {what}");
+            }
+            if view.show_list {
+                let list = egui::containers::panel::PanelState::load(&ctx, id.with("send-list-panel")).unwrap().rect;
+                assert!(seen.right() <= list.left(), "beside the list {list:?}: {what}");
+                assert!((list.bottom() - seen.bottom()).abs() < 1.0, "ends with the list {list:?}: {what}");
+            }
+            let left = size.y - panel.bottom();
+            assert!(left >= LOG_MIN_H - 1.0 || panel.height() <= view.editor_min_h + 1.0, "log keeps {left}: {what}");
+            panel
+        };
+        let drag = |view: &mut ExchangeView, size: egui::Vec2, to: f32| {
+            let from = egui::pos2(150.0, area(view, size).bottom());
+            let to = egui::pos2(150.0, to);
+            let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(to)], vec![button(to, false)]] {
+                frame(view, size, events);
+            }
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 2.0, "{a} is not {b}");
+
+        let (large, small) = (egui::vec2(1280.0, 680.0), egui::vec2(760.0, 340.0));
+        for text in [String::new(), "line\n".repeat(200)] {
+            view.editor = text;
+            for (list_bottom, alone_bottom) in [(400.0, 300.0), (330.0, 450.0)] {
+                view.show_list = true;
+                drag(&mut view, large, list_bottom);
+                near(area(&mut view, large).bottom(), list_bottom);
+                view.show_list = false;
+                drag(&mut view, large, alone_bottom);
+                for _ in 0..3 {
+                    view.show_list = false;
+                    near(area(&mut view, large).bottom(), alone_bottom);
+                    area(&mut view, small);
+                    view.show_list = true;
+                    area(&mut view, small);
+                    near(area(&mut view, large).bottom(), list_bottom);
+                }
+            }
+            // Arrow keys on the focused divider.
+            view.show_list = false;
+            let before = area(&mut view, large).bottom();
+            let divider = id.with("editor-panel").with("__resize");
+            let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+            ctx.memory_mut(|m| m.request_focus(divider));
+            frame(&mut view, large, vec![]);
+            for k in [Key::ArrowUp, Key::ArrowUp, Key::ArrowDown] {
+                frame(&mut view, large, vec![key(k)]);
+            }
+            near(area(&mut view, large).bottom(), before - 10.0);
+
+            // Dragged past both ends.
+            for show_list in [true, false] {
+                view.show_list = show_list;
+                drag(&mut view, large, 5000.0);
+                near(large.y - area(&mut view, large).bottom(), LOG_MIN_H);
+                let top = area(&mut view, large).top();
+                drag(&mut view, large, top);
+                let lowest = area(&mut view, large).height();
+                // The buttons and rows of the list may need a little more.
+                let extra = if show_list { 20.0 } else { 1.0 };
+                assert!((view.editor_min_h..=view.editor_min_h + extra).contains(&lowest), "list {show_list}: lowest {lowest}");
+            }
+        }
+    }
+
+    /// Queue / topic fields follow a drag and the arrow keys, stay on their
+    /// row, and never cover or push out the controls next to them.
+    #[test]
+    fn queue_fields_can_be_resized() {
+        let info = ConnectionInfo { alias: "M".into(), host_name: "mock".into(), queue_name: "a/very/long/topic/".repeat(40), ..Default::default() };
+        let handle = SessionHandle::spawn(Arc::new(solace_engine::backend::MockConnector::isolated()), info.clone(), Arc::new(|| {}));
+        let (config, aliases) = (solace_core::AppConfig::default(), solace_core::AliasList::default());
+        let shared = Shared { config: &config, aliases: &aliases };
+        let id = egui::Id::new("widths");
+        let view = std::cell::RefCell::new(ExchangeView::new(id, &info, 100));
+        let browse = std::cell::RefCell::new(super::super::browse::BrowseView::new(id, &info, &config));
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, true, &crate::fonts::FontSettings::default());
+        let (large, small) = (egui::vec2(1280.0, 680.0), egui::vec2(760.0, 340.0));
+
+        for name in ["dest-width", "reply-width", "receive-width", "source-width"] {
+            let grip_id = id.with(name).with("grip");
+            let frame = |size: egui::Vec2, events: Vec<Event>| {
+                let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+                let _ = ctx.run(egui::RawInput { screen_rect, events, ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
+                        if name == "source-width" {
+                            browse.borrow_mut().ui(ui, &handle, true);
+                        } else {
+                            view.borrow_mut().ui(ui, &handle, &shared, true);
+                        }
+                    });
+                });
+            };
+            // Settles, checks the controls of the toolbars, returns the grip.
+            let settle = |size: egui::Vec2| {
+                for _ in 0..4 {
+                    frame(size, vec![]);
+                }
+                let grip = ctx.read_response(grip_id).unwrap().rect;
+                let controls: Vec<egui::Rect> = ctx.viewport(|v| {
+                    let all = v.prev_pass.widgets.layers().flat_map(|(_, w)| w.to_vec());
+                    all.filter(|w| w.sense.senses_click() && w.rect.height() < 40.0 && w.rect.top() < grip.bottom() + 30.0).map(|w| w.rect).collect()
+                });
+                assert!(controls.len() > 5, "{name}: {controls:?}");
+                for (i, a) in controls.iter().enumerate() {
+                    assert!(a.left() >= 0.0 && a.right() <= size.x, "{name} at {size:?}: {a:?} is outside");
+                    for b in &controls[i + 1..] {
+                        let both = a.intersect(*b);
+                        assert!(both.width() < 1.0 || both.height() < 1.0, "{name} at {size:?}: {a:?} covers {b:?}");
+                    }
+                }
+                grip
+            };
+            let start = settle(large);
+            let press = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+            for (dx, moved) in [(-100.0, Some(-100.0)), (60.0, Some(60.0)), (5000.0, None), (-5000.0, None), (150.0, Some(150.0))] {
+                let from = settle(large).center();
+                let to = from + egui::vec2(dx, 0.0);
+                for events in [vec![Event::PointerMoved(from)], vec![press(from, true)], vec![Event::PointerMoved(to)], vec![press(to, false)]] {
+                    frame(large, events);
+                }
+                let wide = settle(large);
+                assert!((wide.top() - start.top()).abs() < 1.0, "{name}: stays on its row");
+                if let Some(moved) = moved {
+                    assert!((wide.center().x - from.x - moved).abs() < 1.0, "{name}: {from:?} moved to {wide:?}, not by {moved}");
+                }
+                // A small window only squeezes it for the time being.
+                settle(small);
+                assert!((settle(large).center().x - wide.center().x).abs() < 1.0, "{name}: width is kept");
+            }
+            let before = settle(large).center().x;
+            ctx.memory_mut(|m| m.request_focus(grip_id));
+            frame(large, vec![]);
+            frame(large, vec![key(Key::ArrowRight)]);
+            frame(large, vec![key(Key::ArrowRight)]);
+            frame(large, vec![key(Key::ArrowLeft)]);
+            assert!(ctx.memory(|m| m.has_focus(grip_id)), "{name}: arrows keep the focus");
+            assert!((settle(large).center().x - before - 10.0).abs() < 1.0, "{name}: arrow keys");
         }
     }
 
