@@ -129,13 +129,13 @@ const GRIP_W: f32 = theme::GAP;
 pub fn divider_stroke(ui: &Ui, divider: &Response) -> egui::Stroke {
     let v = ui.visuals();
     if divider.has_focus() {
-        egui::Stroke::new(2.0, theme::palette(ui).accent)
+        egui::Stroke::new(2.0_f32, theme::palette(ui).accent)
     } else if divider.dragged() {
         v.widgets.active.fg_stroke
     } else if divider.hovered() {
         v.widgets.hovered.fg_stroke
     } else {
-        egui::Stroke::new(1.0, theme::palette(ui).text_dim)
+        egui::Stroke::new(1.0_f32, theme::palette(ui).text_dim)
     }
 }
 
